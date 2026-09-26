@@ -1,0 +1,24 @@
+# Python virtual environment
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project-generated data
+data/recordings/*
+data/results/*
+
+# Keep folder structure
+!data/recordings/.gitkeep
+!data/results/.gitkeep
