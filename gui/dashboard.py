@@ -4,16 +4,32 @@ from tkinter import ttk
 import numpy as np
 import matplotlib.pyplot as plt
 
-from matplotlib.backends.backend_tkagg import (
-    FigureCanvasTkAgg
-)
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
 from acquisition.microphone import Microphone
-
 from processing.pipeline import DroneRPMProcessor
 
 
 class DroneRPMDashboard:
+
+    # =====================================================
+    # COLORS
+    # =====================================================
+
+    BG = "#101318"
+    PANEL = "#181C23"
+    PANEL_2 = "#1E232C"
+    TEXT = "#E8EAED"
+    MUTED = "#8B949E"
+    GRID = "#30363D"
+    ACCENT = "#58A6FF"
+    GREEN = "#3FB950"
+    YELLOW = "#D29922"
+    RED = "#F85149"
+
+    # =====================================================
+    # INIT
+    # =====================================================
 
     def __init__(
         self,
@@ -30,7 +46,16 @@ class DroneRPMDashboard:
         )
 
         self.root.geometry(
-            "1200x800"
+            "1280x850"
+        )
+
+        self.root.minsize(
+            1000,
+            700
+        )
+
+        self.root.configure(
+            bg=self.BG
         )
 
         self.root.protocol(
@@ -68,74 +93,231 @@ class DroneRPMDashboard:
         self.running = False
 
         # -------------------------------------------------
+        # Style
+        # -------------------------------------------------
+
+        self.setup_styles()
+
+        # -------------------------------------------------
         # GUI
         # -------------------------------------------------
 
         self.create_interface()
 
     # =====================================================
-    # GUI
+    # STYLES
+    # =====================================================
+
+    def setup_styles(self):
+
+        style = ttk.Style()
+
+        try:
+            style.theme_use(
+                "clam"
+            )
+        except Exception:
+            pass
+
+        style.configure(
+            "Start.TButton",
+            font=(
+                "Segoe UI",
+                10,
+                "bold"
+            ),
+            padding=(
+                18,
+                8
+            ),
+            background=self.GREEN,
+            foreground="white",
+            borderwidth=0
+        )
+
+        style.map(
+            "Start.TButton",
+            background=[
+                (
+                    "active",
+                    "#56D364"
+                )
+            ]
+        )
+
+        style.configure(
+            "Stop.TButton",
+            font=(
+                "Segoe UI",
+                10,
+                "bold"
+            ),
+            padding=(
+                18,
+                8
+            ),
+            background=self.RED,
+            foreground="white",
+            borderwidth=0
+        )
+
+        style.map(
+            "Stop.TButton",
+            background=[
+                (
+                    "active",
+                    "#FF6B63"
+                )
+            ]
+        )
+
+    # =====================================================
+    # MAIN INTERFACE
     # =====================================================
 
     def create_interface(self):
 
         # -------------------------------------------------
-        # Title
+        # Main container
         # -------------------------------------------------
 
-        title = tk.Label(
+        main = tk.Frame(
             self.root,
-            text="DroneRPM-Acoustic",
+            bg=self.BG
+        )
+
+        main.pack(
+            fill="both",
+            expand=True,
+            padx=24,
+            pady=20
+        )
+
+        # -------------------------------------------------
+        # HEADER
+        # -------------------------------------------------
+
+        header = tk.Frame(
+            main,
+            bg=self.BG
+        )
+
+        header.pack(
+            fill="x",
+            pady=(0, 18)
+        )
+
+        title_frame = tk.Frame(
+            header,
+            bg=self.BG
+        )
+
+        title_frame.pack(
+            side="left"
+        )
+
+        title = tk.Label(
+            title_frame,
+            text="DroneRPM",
             font=(
-                "Arial",
-                24,
+                "Segoe UI",
+                25,
                 "bold"
-            )
+            ),
+            fg=self.TEXT,
+            bg=self.BG
         )
 
         title.pack(
-            pady=10
+            anchor="w"
         )
 
         subtitle = tk.Label(
-            self.root,
-            text=(
-                "Noise-Resistant Acoustic "
-                "Drone Propeller RPM Estimation"
-            ),
+            title_frame,
+            text="ACOUSTIC PROPULSION ANALYSIS",
             font=(
-                "Arial",
-                11
-            )
+                "Segoe UI",
+                9,
+                "bold"
+            ),
+            fg=self.MUTED,
+            bg=self.BG
         )
 
         subtitle.pack(
-            pady=(0, 10)
+            anchor="w",
+            pady=(2, 0)
         )
 
         # -------------------------------------------------
-        # Metrics
+        # Header status
+        # -------------------------------------------------
+
+        status_container = tk.Frame(
+            header,
+            bg=self.BG
+        )
+
+        status_container.pack(
+            side="right"
+        )
+
+        self.status_dot = tk.Label(
+            status_container,
+            text="●",
+            font=(
+                "Segoe UI",
+                14
+            ),
+            fg=self.MUTED,
+            bg=self.BG
+        )
+
+        self.status_dot.pack(
+            side="left",
+            padx=(0, 7)
+        )
+
+        self.status_label = tk.Label(
+            status_container,
+            text="READY",
+            font=(
+                "Segoe UI",
+                10,
+                "bold"
+            ),
+            fg=self.MUTED,
+            bg=self.BG
+        )
+
+        self.status_label.pack(
+            side="left"
+        )
+
+        # -------------------------------------------------
+        # METRICS
         # -------------------------------------------------
 
         metrics = tk.Frame(
-            self.root
+            main,
+            bg=self.BG
         )
 
         metrics.pack(
             fill="x",
-            padx=20,
-            pady=10
+            pady=(0, 16)
         )
 
         self.rpm_label = self.create_metric(
             metrics,
             "RPM",
-            "----"
+            "----",
+            primary=True
         )
 
         self.bpf_label = self.create_metric(
             metrics,
-            "BPF",
+            "BLADE PASSING FREQUENCY",
             "--- Hz"
         )
 
@@ -148,160 +330,312 @@ class DroneRPMDashboard:
         self.harmonic_label = self.create_metric(
             metrics,
             "HARMONICS",
-            "0/6"
+            "0 / 6"
         )
 
         # -------------------------------------------------
-        # Status
-        # -------------------------------------------------
-
-        status_frame = tk.Frame(
-            self.root
-        )
-
-        status_frame.pack(
-            fill="x",
-            padx=20
-        )
-
-        self.status_label = tk.Label(
-            status_frame,
-            text="STOPPED",
-            font=(
-                "Arial",
-                12,
-                "bold"
-            )
-        )
-
-        self.status_label.pack(
-            pady=5
-        )
-
-        # -------------------------------------------------
-        # Start / Stop buttons
+        # CONTROLS
         # -------------------------------------------------
 
         controls = tk.Frame(
-            self.root
+            main,
+            bg=self.BG
         )
 
         controls.pack(
-            pady=5
+            fill="x",
+            pady=(0, 15)
         )
 
         self.start_button = ttk.Button(
             controls,
-            text="START",
-            command=self.start
+            text="START MONITORING",
+            command=self.start,
+            style="Start.TButton"
         )
 
         self.start_button.pack(
-            side="left",
-            padx=5
+            side="left"
         )
 
         self.stop_button = ttk.Button(
             controls,
             text="STOP",
             command=self.stop,
+            style="Stop.TButton",
             state="disabled"
         )
 
         self.stop_button.pack(
             side="left",
-            padx=5
+            padx=8
+        )
+
+        config_label = tk.Label(
+            controls,
+            text=(
+                f"MIC  •  {self.samplerate // 1000} kHz"
+                f"     •     {self.blade_count}-BLADE PROP"
+            ),
+            font=(
+                "Segoe UI",
+                9
+            ),
+            fg=self.MUTED,
+            bg=self.BG
+        )
+
+        config_label.pack(
+            side="right"
         )
 
         # -------------------------------------------------
-        # Matplotlib figure
+        # VISUALIZATION PANEL
+        # -------------------------------------------------
+
+        plot_container = tk.Frame(
+            main,
+            bg=self.PANEL,
+            highlightthickness=1,
+            highlightbackground=self.GRID
+        )
+
+        plot_container.pack(
+            fill="both",
+            expand=True
+        )
+
+        # -------------------------------------------------
+        # Matplotlib
         # -------------------------------------------------
 
         self.figure = plt.Figure(
-            figsize=(11, 7),
-            dpi=100
+            figsize=(12, 7),
+            dpi=100,
+            facecolor=self.PANEL
         )
 
-        self.ax_waveform = (
-            self.figure.add_subplot(311)
+        grid = self.figure.add_gridspec(
+            2,
+            2,
+            height_ratios=[1.45, 1],
+            hspace=0.42,
+            wspace=0.25
         )
 
-        self.ax_spectrum = (
-            self.figure.add_subplot(312)
+        self.ax_spectrum = self.figure.add_subplot(
+            grid[0, :]
         )
 
-        self.ax_harmonic = (
-            self.figure.add_subplot(313)
+        self.ax_waveform = self.figure.add_subplot(
+            grid[1, 0]
         )
 
-        self.figure.tight_layout(
-            h_pad=3
+        self.ax_harmonic = self.figure.add_subplot(
+            grid[1, 1]
+        )
+
+        self.configure_axes(
+            self.ax_spectrum
+        )
+
+        self.configure_axes(
+            self.ax_waveform
+        )
+
+        self.configure_axes(
+            self.ax_harmonic
         )
 
         self.canvas = FigureCanvasTkAgg(
             self.figure,
-            master=self.root
+            master=plot_container
         )
 
         self.canvas.get_tk_widget().pack(
             fill="both",
             expand=True,
-            padx=20,
+            padx=10,
             pady=10
         )
+
+        self.draw_initial_plots()
+
+    # =====================================================
+    # METRIC CARD
+    # =====================================================
 
     def create_metric(
         self,
         parent,
         title,
-        value
+        value,
+        primary=False
     ):
 
         frame = tk.Frame(
             parent,
-            relief="ridge",
-            borderwidth=2
+            bg=self.PANEL,
+            highlightthickness=1,
+            highlightbackground=self.GRID
         )
 
         frame.pack(
             side="left",
             fill="both",
             expand=True,
-            padx=5
+            padx=4
         )
 
         title_label = tk.Label(
             frame,
             text=title,
             font=(
-                "Arial",
-                11,
+                "Segoe UI",
+                8,
                 "bold"
-            )
+            ),
+            fg=self.MUTED,
+            bg=self.PANEL
         )
 
         title_label.pack(
-            pady=(8, 2)
+            anchor="w",
+            padx=14,
+            pady=(11, 0)
         )
 
         value_label = tk.Label(
             frame,
             text=value,
             font=(
-                "Arial",
-                22,
+                "Segoe UI",
+                24 if primary else 19,
                 "bold"
-            )
+            ),
+            fg=self.ACCENT if primary else self.TEXT,
+            bg=self.PANEL
         )
 
         value_label.pack(
-            pady=(2, 8)
+            anchor="w",
+            padx=14,
+            pady=(1, 10)
         )
 
         return value_label
 
     # =====================================================
-    # Microphone
+    # AXIS STYLE
+    # =====================================================
+
+    def configure_axes(
+        self,
+        ax
+    ):
+
+        ax.set_facecolor(
+            self.PANEL
+        )
+
+        ax.tick_params(
+            colors=self.MUTED,
+            labelsize=8
+        )
+
+        for spine in ax.spines.values():
+
+            spine.set_color(
+                self.GRID
+            )
+
+        ax.grid(
+            True,
+            color=self.GRID,
+            alpha=0.45,
+            linewidth=0.7
+        )
+
+        ax.xaxis.label.set_color(
+            self.MUTED
+        )
+
+        ax.yaxis.label.set_color(
+            self.MUTED
+        )
+
+        ax.title.set_color(
+            self.TEXT
+        )
+
+        ax.title.set_fontsize(
+            10
+        )
+
+        ax.title.set_fontweight(
+            "bold"
+        )
+
+    # =====================================================
+    # INITIAL PLOTS
+    # =====================================================
+
+    def draw_initial_plots(self):
+
+        self.ax_spectrum.set_title(
+            "FREQUENCY SPECTRUM",
+            loc="left"
+        )
+
+        self.ax_spectrum.set_xlabel(
+            "Frequency (Hz)",
+            fontsize=8
+        )
+
+        self.ax_spectrum.set_ylabel(
+            "Magnitude",
+            fontsize=8
+        )
+
+        self.ax_spectrum.set_xlim(
+            20,
+            3000
+        )
+
+        self.ax_waveform.set_title(
+            "TIME-DOMAIN WAVEFORM",
+            loc="left"
+        )
+
+        self.ax_waveform.set_xlabel(
+            "Time (s)",
+            fontsize=8
+        )
+
+        self.ax_waveform.set_ylabel(
+            "Amplitude",
+            fontsize=8
+        )
+
+        self.ax_harmonic.set_title(
+            "BPF HARMONIC STRUCTURE",
+            loc="left"
+        )
+
+        self.ax_harmonic.set_xlabel(
+            "Harmonic",
+            fontsize=8
+        )
+
+        self.ax_harmonic.set_ylabel(
+            "Magnitude",
+            fontsize=8
+        )
+
+        self.canvas.draw_idle()
+
+    # =====================================================
+    # START
     # =====================================================
 
     def start(self):
@@ -313,9 +647,9 @@ class DroneRPMDashboard:
 
             self.microphone.clear_queue()
 
-            self.microphone.start()
-
             self.processor.reset()
+
+            self.microphone.start()
 
             self.running = True
 
@@ -327,17 +661,27 @@ class DroneRPMDashboard:
                 state="normal"
             )
 
-            self.status_label.config(
-                text="LISTENING"
+            self.set_status(
+                "LISTENING",
+                self.ACCENT
             )
 
             self.update()
 
         except Exception as error:
 
-            self.status_label.config(
-                text=f"ERROR: {error}"
+            self.set_status(
+                "ERROR",
+                self.RED
             )
+
+            print(
+                f"Microphone error: {error}"
+            )
+
+    # =====================================================
+    # STOP
+    # =====================================================
 
     def stop(self):
 
@@ -346,7 +690,10 @@ class DroneRPMDashboard:
 
         self.running = False
 
-        self.microphone.stop()
+        try:
+            self.microphone.stop()
+        except Exception:
+            pass
 
         self.start_button.config(
             state="normal"
@@ -356,12 +703,32 @@ class DroneRPMDashboard:
             state="disabled"
         )
 
-        self.status_label.config(
-            text="STOPPED"
+        self.set_status(
+            "READY",
+            self.MUTED
         )
 
     # =====================================================
-    # Processing update
+    # STATUS
+    # =====================================================
+
+    def set_status(
+        self,
+        text,
+        color
+    ):
+
+        self.status_label.config(
+            text=text,
+            fg=color
+        )
+
+        self.status_dot.config(
+            fg=color
+        )
+
+    # =====================================================
+    # PROCESSING
     # =====================================================
 
     def update(self):
@@ -389,8 +756,13 @@ class DroneRPMDashboard:
 
         except Exception as error:
 
-            self.status_label.config(
-                text=f"PROCESSING ERROR: {error}"
+            self.set_status(
+                "PROCESSING ERROR",
+                self.RED
+            )
+
+            print(
+                f"Processing error: {error}"
             )
 
         self.root.after(
@@ -399,7 +771,7 @@ class DroneRPMDashboard:
         )
 
     # =====================================================
-    # Metrics
+    # METRICS
     # =====================================================
 
     def update_metrics(
@@ -425,6 +797,10 @@ class DroneRPMDashboard:
             0
         )
 
+        # -------------------------------------------------
+        # RPM
+        # -------------------------------------------------
+
         if rpm is None:
 
             self.rpm_label.config(
@@ -436,6 +812,10 @@ class DroneRPMDashboard:
             self.rpm_label.config(
                 text=f"{rpm:,.0f}"
             )
+
+        # -------------------------------------------------
+        # BPF
+        # -------------------------------------------------
 
         if bpf is None:
 
@@ -449,46 +829,63 @@ class DroneRPMDashboard:
                 text=f"{bpf:.1f} Hz"
             )
 
+        # -------------------------------------------------
+        # Confidence
+        # -------------------------------------------------
+
         self.confidence_label.config(
             text=f"{confidence:.0f}%"
         )
 
+        # -------------------------------------------------
+        # Harmonics
+        # -------------------------------------------------
+
         self.harmonic_label.config(
-            text=f"{harmonics}/6"
+            text=f"{harmonics} / 6"
         )
+
+        # -------------------------------------------------
+        # Status
+        # -------------------------------------------------
 
         if confidence >= 80:
 
-            self.status_label.config(
-                text="SIGNAL: HIGH CONFIDENCE"
+            self.set_status(
+                "HIGH CONFIDENCE",
+                self.GREEN
             )
 
         elif confidence >= 60:
 
-            self.status_label.config(
-                text="SIGNAL: GOOD"
+            self.set_status(
+                "GOOD SIGNAL",
+                self.GREEN
             )
 
         elif confidence >= 40:
 
-            self.status_label.config(
-                text="SIGNAL: MODERATE"
+            self.set_status(
+                "MODERATE SIGNAL",
+                self.YELLOW
             )
 
         elif rpm is not None:
 
-            self.status_label.config(
-                text="SIGNAL: LOW CONFIDENCE"
+            self.set_status(
+                "LOW CONFIDENCE",
+                self.YELLOW
             )
 
         else:
 
-            self.status_label.config(
-                text="LISTENING — NO VALID BPF"
+            self.set_status(
+                "LISTENING",
+                self.MUTED
             )
 
     # =====================================================
-    # Plots
+    # PLOTS
     # =====================================================
 
     def update_plots(
@@ -517,60 +914,20 @@ class DroneRPMDashboard:
             "bpf"
         )
 
-        # -------------------------------------------------
-        # Waveform
-        # -------------------------------------------------
-
-        self.ax_waveform.clear()
-
-        if (
-            waveform is not None
-            and len(waveform) > 0
-        ):
-
-            time = (
-                np.arange(
-                    len(waveform)
-                )
-                /
-                self.samplerate
-            )
-
-            # Display only recent audio
-            # to keep the plot readable.
-
-            max_samples = min(
-                len(waveform),
-                self.samplerate
-            )
-
-            self.ax_waveform.plot(
-                time[:max_samples],
-                waveform[:max_samples]
-            )
-
-        self.ax_waveform.set_title(
-            "Time-Domain Waveform"
-        )
-
-        self.ax_waveform.set_xlabel(
-            "Time (seconds)"
-        )
-
-        self.ax_waveform.set_ylabel(
-            "Amplitude"
-        )
-
-        self.ax_waveform.grid(
-            True,
-            alpha=0.25
-        )
-
-        # -------------------------------------------------
-        # Spectrum
-        # -------------------------------------------------
+        # =================================================
+        # SPECTRUM
+        # =================================================
 
         self.ax_spectrum.clear()
+
+        self.configure_axes(
+            self.ax_spectrum
+        )
+
+        self.ax_spectrum.set_title(
+            "FREQUENCY SPECTRUM",
+            loc="left"
+        )
 
         if (
             frequencies is not None
@@ -580,75 +937,140 @@ class DroneRPMDashboard:
 
             self.ax_spectrum.plot(
                 frequencies,
-                magnitude
+                magnitude,
+                linewidth=1.3,
+                color=self.ACCENT
             )
 
-        # BPF marker
+        # -------------------------------------------------
+        # Peaks
+        # -------------------------------------------------
+
+        if peaks:
+
+            peak_freqs = [
+                peak["frequency"]
+                for peak in peaks
+            ]
+
+            peak_mags = [
+                peak["magnitude"]
+                for peak in peaks
+            ]
+
+            self.ax_spectrum.scatter(
+                peak_freqs,
+                peak_mags,
+                s=18,
+                color=self.YELLOW,
+                zorder=5
+            )
+
+        # -------------------------------------------------
+        # BPF
+        # -------------------------------------------------
 
         if bpf is not None:
 
             self.ax_spectrum.axvline(
                 bpf,
                 linestyle="--",
-                linewidth=2
+                linewidth=1.5,
+                color=self.GREEN
+            )
+
+            ymax = (
+                self.ax_spectrum.get_ylim()[1]
             )
 
             self.ax_spectrum.text(
                 bpf,
-                self.ax_spectrum.get_ylim()[1]
-                * 0.85,
-                f"BPF {bpf:.1f} Hz",
-                rotation=90,
-                verticalalignment="top"
+                ymax * 0.85,
+                f" BPF {bpf:.1f} Hz",
+                color=self.GREEN,
+                fontsize=8,
+                fontweight="bold"
             )
-
-        # -------------------------------------------------
-        # Other detected peaks
-        # -------------------------------------------------
-
-        for peak in peaks:
-
-            frequency = peak[
-                "frequency"
-            ]
-
-            amplitude = peak[
-                "magnitude"
-            ]
-
-            self.ax_spectrum.plot(
-                frequency,
-                amplitude,
-                marker="o"
-            )
-
-        self.ax_spectrum.set_title(
-            "Frequency Spectrum"
-        )
-
-        self.ax_spectrum.set_xlabel(
-            "Frequency (Hz)"
-        )
-
-        self.ax_spectrum.set_ylabel(
-            "Magnitude"
-        )
 
         self.ax_spectrum.set_xlim(
             20,
             3000
         )
 
-        self.ax_spectrum.grid(
-            True,
-            alpha=0.25
+        self.ax_spectrum.set_xlabel(
+            "Frequency (Hz)",
+            fontsize=8
         )
 
-        # -------------------------------------------------
-        # Harmonic plot
-        # -------------------------------------------------
+        self.ax_spectrum.set_ylabel(
+            "Magnitude",
+            fontsize=8
+        )
+
+        # =================================================
+        # WAVEFORM
+        # =================================================
+
+        self.ax_waveform.clear()
+
+        self.configure_axes(
+            self.ax_waveform
+        )
+
+        self.ax_waveform.set_title(
+            "TIME-DOMAIN WAVEFORM",
+            loc="left"
+        )
+
+        if (
+            waveform is not None
+            and len(waveform) > 0
+        ):
+
+            max_samples = min(
+                len(waveform),
+                self.samplerate
+            )
+
+            time = (
+                np.arange(
+                    max_samples
+                )
+                /
+                self.samplerate
+            )
+
+            self.ax_waveform.plot(
+                time,
+                waveform[:max_samples],
+                linewidth=0.8,
+                color=self.ACCENT
+            )
+
+        self.ax_waveform.set_xlabel(
+            "Time (s)",
+            fontsize=8
+        )
+
+        self.ax_waveform.set_ylabel(
+            "Amplitude",
+            fontsize=8
+        )
+
+        # =================================================
+        # HARMONICS
+        # =================================================
 
         self.ax_harmonic.clear()
+
+        self.configure_axes(
+            self.ax_harmonic
+        )
+
+        self.ax_harmonic.set_title(
+            "BPF HARMONIC STRUCTURE",
+            loc="left"
+        )
 
         if bpf is not None:
 
@@ -688,10 +1110,12 @@ class DroneRPMDashboard:
                         harmonic_frequency
                     )
 
-                    if error <= max(
+                    tolerance = max(
                         harmonic_frequency * 0.04,
                         8
-                    ):
+                    )
+
+                    if error <= tolerance:
 
                         amplitude = (
                             nearest["magnitude"]
@@ -703,7 +1127,9 @@ class DroneRPMDashboard:
 
             self.ax_harmonic.bar(
                 harmonic_numbers,
-                harmonic_amplitudes
+                harmonic_amplitudes,
+                color=self.ACCENT,
+                width=0.65
             )
 
             self.ax_harmonic.set_xticks(
@@ -717,28 +1143,20 @@ class DroneRPMDashboard:
                 ]
             )
 
-        self.ax_harmonic.set_title(
-            "BPF Harmonic Structure"
-        )
-
         self.ax_harmonic.set_xlabel(
-            "Harmonic"
+            "Harmonic",
+            fontsize=8
         )
 
         self.ax_harmonic.set_ylabel(
-            "Magnitude"
-        )
-
-        self.ax_harmonic.grid(
-            True,
-            axis="y",
-            alpha=0.25
+            "Magnitude",
+            fontsize=8
         )
 
         self.canvas.draw_idle()
 
     # =====================================================
-    # Close
+    # CLOSE
     # =====================================================
 
     def close(self):
@@ -746,12 +1164,19 @@ class DroneRPMDashboard:
         self.running = False
 
         try:
+
             self.microphone.stop()
+
         except Exception:
+
             pass
 
         self.root.destroy()
 
+
+# =========================================================
+# RUN DASHBOARD
+# =========================================================
 
 def run_dashboard():
 
