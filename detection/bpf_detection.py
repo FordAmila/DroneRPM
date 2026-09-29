@@ -1,7 +1,10 @@
 import numpy as np
 
 from .peak_detection import detect_peaks
-from .harmonic_analysis import harmonic_score
+from .harmonic_analysis import (
+    harmonic_score,
+    harmonic_details,
+)
 
 
 def detect_bpf(
@@ -9,37 +12,30 @@ def detect_bpf(
     magnitude,
     min_rpm=1000,
     max_rpm=20000,
-    blade_count=2
+    blade_count=2,
+    prominence_ratio=0.03,
+    max_harmonic=6,
 ):
     """
-    Detect the Blade Passing Frequency (BPF)
-    from an FFT frequency spectrum.
+    Detect the Blade Passing Frequency (BPF).
 
-    Parameters
-    ----------
-    frequencies : numpy.ndarray
-        FFT frequency bins.
+    BPF = RPM / 60 * blade_count
 
-    magnitude : numpy.ndarray
-        FFT magnitude values.
-
-    min_rpm : float
-        Minimum expected propeller RPM.
-
-    max_rpm : float
-        Maximum expected propeller RPM.
-
-    blade_count : int
-        Number of propeller blades.
-
-    Returns
-    -------
-    dict or None
-        Detection information, or None if no BPF is found.
+    The detector evaluates candidate frequencies using:
+        - Peak amplitude
+        - Peak prominence
+        - Harmonic structure
     """
 
-    if blade_count <= 0:
-        return None
+    frequencies = np.asarray(
+        frequencies,
+        dtype=np.float64
+    )
+
+    magnitude = np.asarray(
+        magnitude,
+        dtype=np.float64
+    )
 
     if len(frequencies) == 0:
         return None
@@ -47,107 +43,307 @@ def detect_bpf(
     if len(magnitude) == 0:
         return None
 
-    # ----------------------------------------
-    # Calculate expected BPF range
-    # ----------------------------------------
+    if len(frequencies) != len(magnitude):
+        return None
 
-    min_bpf = (min_rpm / 60.0) * blade_count
-    max_bpf = (max_rpm / 60.0) * blade_count
+    if blade_count <= 0:
+        return None
 
-    # ----------------------------------------
-    # Detect frequency peaks
-    # ----------------------------------------
+    if min_rpm <= 0:
+        return None
+
+    if max_rpm <= min_rpm:
+        return None
+
+    # ---------------------------------------------------------
+    # Convert RPM limits into BPF limits
+    # ---------------------------------------------------------
+
+    min_bpf = (
+        min_rpm *
+        blade_count /
+        60.0
+    )
+
+    max_bpf = (
+        max_rpm *
+        blade_count /
+        60.0
+    )
+
+    # ---------------------------------------------------------
+    # Detect spectrum peaks
+    # ---------------------------------------------------------
 
     peaks = detect_peaks(
         frequencies,
         magnitude,
         min_frequency=min_bpf,
         max_frequency=max_bpf,
-        prominence_ratio=0.03
+        prominence_ratio=prominence_ratio,
+        distance_hz=10.0,
+        max_peaks=50
     )
 
     if not peaks:
         return None
-
-    # ----------------------------------------
-    # Evaluate each candidate peak
-    # ----------------------------------------
-
-    candidates = []
 
     maximum_magnitude = max(
         peak["magnitude"]
         for peak in peaks
     )
 
+    maximum_prominence = max(
+        peak.get(
+            "prominence",
+            0.0
+        )
+        for peak in peaks
+    )
+
     if maximum_magnitude <= 0:
         return None
 
+    # ---------------------------------------------------------
+    # Evaluate every candidate
+    # ---------------------------------------------------------
+
+    candidates = []
+
     for peak in peaks:
+
         frequency = peak["frequency"]
 
-        # Check harmonic relationship
-        h_score = harmonic_score(
-            frequency,
-            peaks
-        )
+        # -----------------------------------------------------
+        # Amplitude score
+        # -----------------------------------------------------
 
-        # Relative amplitude
         amplitude_score = (
             peak["magnitude"] /
             maximum_magnitude
         )
 
-        # Combined detection score
+        # -----------------------------------------------------
+        # Prominence score
+        # -----------------------------------------------------
+
+        if maximum_prominence > 0:
+
+            prominence_score = (
+                peak.get(
+                    "prominence",
+                    0.0
+                ) /
+                maximum_prominence
+            )
+
+        else:
+
+            prominence_score = 0.0
+
+        prominence_score = float(
+            np.clip(
+                prominence_score,
+                0.0,
+                1.0
+            )
+        )
+
+        # -----------------------------------------------------
+        # Harmonic score
+        # -----------------------------------------------------
+
+        h_score = harmonic_score(
+            frequency,
+            peaks,
+            max_harmonic=max_harmonic
+        )
+
+        # -----------------------------------------------------
+        # Combined score
+        # -----------------------------------------------------
+        #
+        # Harmonic structure gets the largest weight because
+        # it is the strongest evidence that the frequency
+        # belongs to the rotating propeller.
+        #
+        # -----------------------------------------------------
+
         total_score = (
-            0.65 * amplitude_score +
-            0.35 * h_score
+            0.30 * amplitude_score +
+            0.15 * prominence_score +
+            0.55 * h_score
         )
 
         candidates.append({
-            "frequency": frequency,
-            "magnitude": peak["magnitude"],
-            "harmonic_score": h_score,
-            "amplitude_score": amplitude_score,
-            "score": total_score
+            "frequency": float(frequency),
+            "magnitude": float(
+                peak["magnitude"]
+            ),
+            "prominence": float(
+                peak.get(
+                    "prominence",
+                    0.0
+                )
+            ),
+            "amplitude_score": float(
+                amplitude_score
+            ),
+            "prominence_score": float(
+                prominence_score
+            ),
+            "harmonic_score": float(
+                h_score
+            ),
+            "score": float(
+                total_score
+            )
         })
 
-    # ----------------------------------------
-    # Select strongest candidate
-    # ----------------------------------------
+    # ---------------------------------------------------------
+    # Sort candidates
+    # ---------------------------------------------------------
 
     candidates.sort(
         key=lambda item: item["score"],
         reverse=True
     )
 
-    best = candidates[0]
-    best_freq = best["frequency"]
+    if not candidates:
+        return None
 
-    # Identify harmonics (2x, 3x, 4x) for GUI visualization
-    harmonics = []
-    for h in [2, 3, 4]:
-        expected_h = best_freq * h
-        matched_peak = None
-        for p in peaks:
-            diff = abs(p["frequency"] - expected_h) / expected_h
-            if diff <= 0.05:
-                matched_peak = p
-                break
-        harmonics.append({
-            "order": h,
-            "expected": expected_h,
-            "actual": matched_peak["frequency"] if matched_peak else expected_h,
-            "magnitude": matched_peak["magnitude"] if matched_peak else 0.0,
-            "found": matched_peak is not None
-        })
+    best = candidates[0]
+
+    # ---------------------------------------------------------
+    # Get harmonic information
+    # ---------------------------------------------------------
+
+    details = harmonic_details(
+        best["frequency"],
+        peaks,
+        max_harmonic=max_harmonic
+    )
+
+    detected_harmonics = sum(
+        item["detected"]
+        for item in details
+    )
+
+    # ---------------------------------------------------------
+    # Convert BPF to RPM
+    # ---------------------------------------------------------
+
+    estimated_rpm = (
+        best["frequency"] *
+        60.0 /
+        blade_count
+    )
+
+    # ---------------------------------------------------------
+    # Reject extremely weak candidates
+    # ---------------------------------------------------------
+
+    if best["score"] < 0.20:
+        return None
 
     return {
-        "bpf": best["frequency"],
-        "magnitude": best["magnitude"],
-        "score": best["score"],
+        "bpf": float(
+            best["frequency"]
+        ),
+
+        "rpm": float(
+            estimated_rpm
+        ),
+
+        "magnitude": float(
+            best["magnitude"]
+        ),
+
+        "prominence": float(
+            best["prominence"]
+        ),
+
+        "score": float(
+            best["score"]
+        ),
+
+        "amplitude_score": float(
+            best["amplitude_score"]
+        ),
+
+        "prominence_score": float(
+            best["prominence_score"]
+        ),
+
+        "harmonic_score": float(
+            best["harmonic_score"]
+        ),
+
+        "detected_harmonics": int(
+            detected_harmonics
+        ),
+
+        "harmonics": details,
+
         "peaks": peaks,
-        "harmonics": harmonics,
-        "candidates": candidates,
-        "search_range": (min_bpf, max_bpf)
+
+        "candidates": candidates
     }
+
+
+def bpf_to_rpm(
+    bpf,
+    blade_count=2
+):
+    """
+    Convert BPF to RPM.
+    """
+
+    if blade_count <= 0:
+        return 0.0
+
+    return float(
+        bpf *
+        60.0 /
+        blade_count
+    )
+
+
+def rpm_to_bpf(
+    rpm,
+    blade_count=2
+):
+    """
+    Convert RPM to BPF.
+    """
+
+    if blade_count <= 0:
+        return 0.0
+
+    return float(
+        rpm *
+        blade_count /
+        60.0
+    )
+
+
+def get_harmonic_frequencies(
+    bpf,
+    max_harmonic=6
+):
+    """
+    Return expected harmonic frequencies.
+    """
+
+    if bpf <= 0:
+        return []
+
+    return [
+        float(
+            bpf * harmonic
+        )
+        for harmonic in range(
+            1,
+            max_harmonic + 1
+        )
+    ]

@@ -1,127 +1,182 @@
 import numpy as np
-from scipy.signal import butter, sosfilt, sosfiltfilt, iirnotch, filtfilt, lfilter
+from scipy.signal import butter, sosfilt, sosfiltfilt, iirnotch, filtfilt
+
+
+def remove_dc(signal):
+    """
+    Remove the DC component from the audio signal.
+    """
+    signal = np.asarray(signal, dtype=np.float32)
+
+    if len(signal) == 0:
+        return signal
+
+    return signal - np.mean(signal)
 
 
 def bandpass_filter(
     signal,
-    sample_rate,
-    low_cut=80,
-    high_cut=3000,
-    order=4,
-    zero_phase=False
+    samplerate=44100,
+    lowcut=20.0,
+    highcut=3000.0,
+    order=6
 ):
     """
-    Bandpass filter to isolate drone blade passing frequencies.
+    Band-pass filter optimized for acoustic propeller analysis.
 
-    Parameters
-    ----------
-    signal : numpy.ndarray
-        Input audio array.
-    sample_rate : int
-        Audio sampling rate in Hz.
-    low_cut : float
-        Lower cutoff frequency in Hz.
-    high_cut : float
-        Upper cutoff frequency in Hz.
-    order : int
-        Filter order.
-    zero_phase : bool
-        If True, applies forward-backward filtering to eliminate phase distortion.
+    Default range:
+        20 Hz - 3000 Hz
 
-    Returns
-    -------
-    numpy.ndarray
-        Filtered audio signal.
+    The lower cutoff is intentionally low so that
+    lower-RPM BPF signals are not removed.
     """
-    if signal is None or len(signal) == 0:
-        return signal
 
     signal = np.asarray(signal, dtype=np.float32)
-    if sample_rate <= 0:
+
+    if len(signal) < 20:
         return signal
 
-    nyquist = sample_rate / 2.0
+    nyquist = samplerate / 2.0
 
-    low = max(1.0, float(low_cut)) / nyquist
-    high = min(float(high_cut), nyquist * (1.0 - 1e-6)) / nyquist
+    low = max(lowcut, 1.0)
+    high = min(highcut, nyquist * 0.95)
 
-    if low >= high or low <= 0 or high >= 1:
+    if low >= high:
         return signal
+
+    sos = butter(
+        order,
+        [low, high],
+        btype="bandpass",
+        fs=samplerate,
+        output="sos"
+    )
 
     try:
-        sos = butter(
-            order,
-            [low, high],
-            btype="bandpass",
-            output="sos"
-        )
-
-        if zero_phase:
-            try:
-                return sosfiltfilt(sos, signal).astype(np.float32)
-            except ValueError:
-                pass
+        return sosfiltfilt(sos, signal).astype(np.float32)
+    except ValueError:
         return sosfilt(sos, signal).astype(np.float32)
-    except Exception:
-        return signal
 
 
-def notch_filter(signal, sample_rate, notch_freq, q=30.0):
+def mains_notch_filter(
+    signal,
+    samplerate=44100,
+    frequency=60.0,
+    quality_factor=30.0
+):
     """
-    Notch filter to reject specific interference frequencies (e.g. mains hum).
+    Reduce 60 Hz electrical/mains interference.
+
+    Useful for reducing hum from:
+        - laptop chargers
+        - power adapters
+        - electrical wiring
     """
-    if signal is None or len(signal) == 0:
+
+    signal = np.asarray(signal, dtype=np.float32)
+
+    if len(signal) < 20:
         return signal
 
-    if sample_rate <= 0:
+    if frequency >= samplerate / 2:
         return signal
 
-    nyquist = sample_rate / 2.0
-    if notch_freq <= 0 or notch_freq >= nyquist:
-        return signal
+    b, a = iirnotch(
+        w0=frequency,
+        Q=quality_factor,
+        fs=samplerate
+    )
 
     try:
-        b, a = iirnotch(notch_freq, q, sample_rate)
-        try:
-            return filtfilt(b, a, signal).astype(np.float32)
-        except ValueError:
-            return lfilter(b, a, signal).astype(np.float32)
-    except Exception:
+        return filtfilt(b, a, signal).astype(np.float32)
+    except ValueError:
         return signal
 
 
-def mains_notch_filter(signal, sample_rate, mains_freq=50.0, num_harmonics=3, q=30.0):
+def normalize_audio(signal, target_peak=0.95):
     """
-    Notch filter to remove mains power hum and its harmonics (e.g. 50/100/150 Hz or 60/120/180 Hz).
+    Normalize audio without changing its waveform shape.
     """
-    if signal is None or len(signal) == 0:
+
+    signal = np.asarray(signal, dtype=np.float32)
+
+    if len(signal) == 0:
         return signal
 
-    filtered = np.asarray(signal, dtype=np.float32)
-    nyquist = sample_rate / 2.0
+    peak = np.max(np.abs(signal))
 
-    for h in range(1, num_harmonics + 1):
-        target = mains_freq * h
-        if target < nyquist - 10:
-            filtered = notch_filter(filtered, sample_rate, target, q=q)
+    if peak < 1e-10:
+        return signal
 
-    return filtered
+    scale = target_peak / peak
+
+    return (signal * scale).astype(np.float32)
 
 
-def highpass_filter(signal, sample_rate, cutoff=40.0, order=3):
+def rms_level(signal):
     """
-    Highpass filter to eliminate DC offset and low-frequency wind buffeting.
+    Calculate RMS signal level.
     """
-    if signal is None or len(signal) == 0:
+
+    signal = np.asarray(signal, dtype=np.float32)
+
+    if len(signal) == 0:
+        return 0.0
+
+    return float(np.sqrt(np.mean(signal ** 2)))
+
+
+def peak_level(signal):
+    """
+    Calculate peak amplitude.
+    """
+
+    signal = np.asarray(signal, dtype=np.float32)
+
+    if len(signal) == 0:
+        return 0.0
+
+    return float(np.max(np.abs(signal)))
+
+
+def process_filter_chain(
+    signal,
+    samplerate=44100,
+    lowcut=20.0,
+    highcut=3000.0,
+    notch_frequency=60.0
+):
+    """
+    Complete basic filtering chain:
+
+        DC removal
+            ↓
+        60 Hz notch
+            ↓
+        Band-pass
+    """
+
+    signal = np.asarray(signal, dtype=np.float32)
+
+    if len(signal) == 0:
         return signal
 
-    nyquist = sample_rate / 2.0
-    norm_cutoff = max(1.0, float(cutoff)) / nyquist
-    if norm_cutoff >= 1.0:
-        return signal
+    # 1. Remove DC offset
+    signal = remove_dc(signal)
 
-    try:
-        sos = butter(order, norm_cutoff, btype="highpass", output="sos")
-        return sosfilt(sos, signal).astype(np.float32)
-    except Exception:
-        return signal
+    # 2. Remove electrical 60 Hz hum
+    signal = mains_notch_filter(
+        signal,
+        samplerate=samplerate,
+        frequency=notch_frequency
+    )
+
+    # 3. Keep the acoustic frequency range
+    signal = bandpass_filter(
+        signal,
+        samplerate=samplerate,
+        lowcut=lowcut,
+        highcut=highcut
+    )
+
+    return signal.astype(np.float32)

@@ -1,94 +1,357 @@
 import numpy as np
 
 
-def get_window(window_type, length):
+DEFAULT_N_FFT = 16384
+
+
+def prepare_signal(signal):
     """
-    Returns the specified window array.
+    Convert audio input to a clean float32 NumPy array.
     """
-    if window_type == "blackman":
-        return np.blackman(length)
-    elif window_type == "flattop":
-        # Flat top window gives highest amplitude accuracy
-        a0, a1, a2, a3, a4 = 0.21557895, 0.41663158, 0.277263158, 0.083578947, 0.006947368
-        n = np.arange(length)
+
+    signal = np.asarray(signal, dtype=np.float32)
+
+    if signal.ndim > 1:
+        signal = signal.flatten()
+
+    if len(signal) == 0:
+        return signal
+
+    # Remove DC component
+    signal = signal - np.mean(signal)
+
+    return signal
+
+
+def apply_window(signal):
+    """
+    Apply a Hann window to reduce spectral leakage.
+    """
+
+    return signal * np.hanning(len(signal))
+
+
+def calculate_fft(
+    signal,
+    samplerate=44100,
+    n_fft=DEFAULT_N_FFT,
+    zero_padding=True
+):
+    """
+    Calculate a one-sided FFT.
+
+    Parameters
+    ----------
+    signal:
+        Audio samples.
+
+    samplerate:
+        Sampling frequency.
+
+    n_fft:
+        FFT size.
+
+    zero_padding:
+        If True, pad short signals to n_fft.
+    """
+
+    signal = prepare_signal(signal)
+
+    if len(signal) == 0:
         return (
-            a0
-            - a1 * np.cos(2 * np.pi * n / (length - 1))
-            + a2 * np.cos(4 * np.pi * n / (length - 1))
-            - a3 * np.cos(6 * np.pi * n / (length - 1))
-            + a4 * np.cos(8 * np.pi * n / (length - 1))
+            np.array([]),
+            np.array([])
         )
-    elif window_type == "hamming":
-        return np.hamming(length)
+
+    # ---------------------------------------------------------
+    # Prepare FFT input
+    # ---------------------------------------------------------
+
+    if len(signal) < n_fft:
+
+        if zero_padding:
+
+            padded = np.zeros(
+                n_fft,
+                dtype=np.float32
+            )
+
+            padded[:len(signal)] = signal
+
+            signal = padded
+
+        else:
+
+            n_fft = len(signal)
+
     else:
-        # Default: Hanning
-        return np.hanning(length)
+
+        # Use the most recent n_fft samples.
+        signal = signal[-n_fft:]
+
+    # ---------------------------------------------------------
+    # Window
+    # ---------------------------------------------------------
+
+    windowed = apply_window(signal)
+
+    # ---------------------------------------------------------
+    # FFT
+    # ---------------------------------------------------------
+
+    spectrum = np.fft.rfft(
+        windowed,
+        n=n_fft
+    )
+
+    magnitude = np.abs(spectrum)
+
+    # Normalize magnitude.
+    magnitude *= 2.0 / np.sum(
+        np.hanning(n_fft)
+    )
+
+    frequencies = np.fft.rfftfreq(
+        n_fft,
+        d=1.0 / samplerate
+    )
+
+    return frequencies, magnitude
 
 
-def compute_fft(signal, sample_rate, window_type="hanning"):
+def magnitude_to_db(
+    magnitude,
+    reference=None,
+    minimum_db=-120.0
+):
     """
-    Compute single-sided FFT spectrum with windowing and amplitude normalization.
+    Convert magnitude spectrum to decibels.
     """
-    if signal is None or len(signal) == 0:
-        return np.array([], dtype=np.float32), np.array([], dtype=np.float32)
 
-    n = len(signal)
-    window = get_window(window_type, n)
-    windowed = signal * window
+    magnitude = np.asarray(
+        magnitude,
+        dtype=np.float64
+    )
 
-    # Window energy correction factor
-    win_scale = np.sum(window) / n if n > 0 else 1.0
-    if win_scale < 1e-6:
-        win_scale = 1.0
+    if len(magnitude) == 0:
+        return magnitude
 
-    fft_result = np.fft.rfft(windowed)
-    magnitude = np.abs(fft_result) / (n * win_scale)
+    if reference is None:
 
-    if len(magnitude) > 2:
-        magnitude[1:-1] *= 2.0
+        reference = np.max(
+            magnitude
+        )
 
-    frequencies = np.fft.rfftfreq(n, d=1.0 / sample_rate)
+    reference = max(
+        float(reference),
+        1e-12
+    )
 
-    return frequencies.astype(np.float32), magnitude.astype(np.float32)
+    db = 20.0 * np.log10(
+        np.maximum(
+            magnitude,
+            1e-12
+        ) / reference
+    )
+
+    return np.maximum(
+        db,
+        minimum_db
+    )
 
 
-def compute_spectrum_db(magnitude, ref_val=None, min_db=-100.0):
+def get_spectrum(
+    signal,
+    samplerate=44100,
+    n_fft=DEFAULT_N_FFT,
+    min_frequency=20.0,
+    max_frequency=3000.0
+):
     """
-    Convert linear magnitude to dBFS (decibels full scale).
+    Calculate a frequency spectrum limited to the
+    useful acoustic RPM range.
     """
-    if magnitude is None or len(magnitude) == 0:
-        return np.array([], dtype=np.float32)
 
-    if ref_val is None:
-        ref_val = float(np.max(magnitude))
-    if ref_val <= 1e-12:
-        ref_val = 1.0
+    frequencies, magnitude = calculate_fft(
+        signal,
+        samplerate=samplerate,
+        n_fft=n_fft
+    )
 
-    db = 20.0 * np.log10(np.maximum(magnitude, 1e-12) / ref_val)
-    return np.maximum(db, min_db).astype(np.float32)
+    if len(frequencies) == 0:
+        return (
+            np.array([]),
+            np.array([]),
+            np.array([])
+        )
+
+    mask = (
+        (frequencies >= min_frequency) &
+        (frequencies <= max_frequency)
+    )
+
+    frequencies = frequencies[mask]
+    magnitude = magnitude[mask]
+
+    db = magnitude_to_db(
+        magnitude
+    )
+
+    return (
+        frequencies,
+        magnitude,
+        db
+    )
 
 
-def refine_peak_frequency(frequencies, magnitude, bin_index):
+def find_peak(
+    frequencies,
+    magnitude,
+    min_frequency=20.0,
+    max_frequency=3000.0
+):
     """
-    Parabolic peak interpolation in log-magnitude space.
-    Substantially improves peak frequency precision beyond FFT bin resolution.
+    Find the strongest spectral peak.
+
+    Returns:
+        {
+            frequency,
+            magnitude,
+            index
+        }
     """
-    if bin_index <= 0 or bin_index >= len(magnitude) - 1:
-        return float(frequencies[bin_index])
 
-    log_m = np.log(np.maximum(magnitude, 1e-12))
-    y0 = log_m[bin_index - 1]
-    y1 = log_m[bin_index]
-    y2 = log_m[bin_index + 1]
+    frequencies = np.asarray(
+        frequencies
+    )
 
-    denom = y0 - 2.0 * y1 + y2
-    if abs(denom) < 1e-12:
-        return float(frequencies[bin_index])
+    magnitude = np.asarray(
+        magnitude
+    )
 
-    delta = 0.5 * (y0 - y2) / denom
-    # Bound delta to +/- 0.5 bin
-    delta = np.clip(delta, -0.5, 0.5)
+    if len(frequencies) == 0:
+        return None
 
-    df = frequencies[1] - frequencies[0]
-    refined_freq = frequencies[bin_index] + delta * df
-    return float(refined_freq)
+    mask = (
+        (frequencies >= min_frequency) &
+        (frequencies <= max_frequency)
+    )
+
+    if not np.any(mask):
+        return None
+
+    valid_indices = np.where(mask)[0]
+
+    local_magnitudes = magnitude[
+        valid_indices
+    ]
+
+    local_index = np.argmax(
+        local_magnitudes
+    )
+
+    index = valid_indices[
+        local_index
+    ]
+
+    return {
+        "frequency": float(
+            frequencies[index]
+        ),
+        "magnitude": float(
+            magnitude[index]
+        ),
+        "index": int(index)
+    }
+
+
+def parabolic_interpolation(
+    frequencies,
+    magnitude,
+    index
+):
+    """
+    Improve frequency estimation between FFT bins
+    using parabolic interpolation.
+
+    This gives better frequency precision than simply
+    selecting the strongest FFT bin.
+    """
+
+    if index <= 0:
+        return float(
+            frequencies[index]
+        )
+
+    if index >= len(magnitude) - 1:
+        return float(
+            frequencies[index]
+        )
+
+    alpha = magnitude[index - 1]
+    beta = magnitude[index]
+    gamma = magnitude[index + 1]
+
+    denominator = (
+        alpha -
+        2.0 * beta +
+        gamma
+    )
+
+    if abs(denominator) < 1e-12:
+        return float(
+            frequencies[index]
+        )
+
+    offset = 0.5 * (
+        (alpha - gamma) /
+        denominator
+    )
+
+    bin_width = (
+        frequencies[1] -
+        frequencies[0]
+    )
+
+    refined_frequency = (
+        frequencies[index] +
+        offset * bin_width
+    )
+
+    return float(
+        refined_frequency
+    )
+
+
+def detect_dominant_frequency(
+    frequencies,
+    magnitude,
+    min_frequency=20.0,
+    max_frequency=3000.0
+):
+    """
+    Find the dominant frequency and refine it
+    using parabolic interpolation.
+    """
+
+    peak = find_peak(
+        frequencies,
+        magnitude,
+        min_frequency=min_frequency,
+        max_frequency=max_frequency
+    )
+
+    if peak is None:
+        return None
+
+    refined_frequency = parabolic_interpolation(
+        frequencies,
+        magnitude,
+        peak["index"]
+    )
+
+    return {
+        "frequency": refined_frequency,
+        "magnitude": peak["magnitude"],
+        "index": peak["index"]
+    }

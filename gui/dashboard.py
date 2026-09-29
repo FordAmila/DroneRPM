@@ -1,282 +1,348 @@
 import tkinter as tk
 from tkinter import ttk
+
 import numpy as np
-import time
-import csv
-import os
+import matplotlib.pyplot as plt
 
-from processing.filtering import bandpass_filter, mains_notch_filter
-from processing.noise_reduction import (
-    AdaptiveNoiseSuppressor,
-    normalize_signal
+from matplotlib.backends.backend_tkagg import (
+    FigureCanvasTkAgg
 )
 
-from processing.fft_analysis import compute_fft
+from acquisition.microphone import Microphone
 
-from detection.bpf_detection import detect_bpf
-
-from estimation.rpm_calculation import calculate_rpm
-
-from estimation.confidence import (
-    calculate_snr,
-    calculate_confidence
-)
-
-from gui.waveform import WaveformPlot
-from gui.spectrum import SpectrumPlot
-from gui.waterfall import WaterfallPlot
-from gui.telemetry import TelemetryPlot
+from processing.pipeline import DroneRPMProcessor
 
 
-class Dashboard:
+class DroneRPMDashboard:
 
-    def __init__(self, root, microphone):
+    def __init__(
+        self,
+        root,
+        samplerate=44100,
+        device=1,
+        blade_count=2
+    ):
 
         self.root = root
-        self.microphone = microphone
+
+        self.root.title(
+            "DroneRPM-Acoustic"
+        )
+
+        self.root.geometry(
+            "1200x800"
+        )
+
+        self.root.protocol(
+            "WM_DELETE_WINDOW",
+            self.close
+        )
+
+        self.samplerate = samplerate
+        self.device = device
+        self.blade_count = blade_count
+
+        # -------------------------------------------------
+        # Microphone
+        # -------------------------------------------------
+
+        self.microphone = Microphone(
+            samplerate=samplerate,
+            blocksize=4096,
+            channels=1,
+            device=device
+        )
+
+        # -------------------------------------------------
+        # Processor
+        # -------------------------------------------------
+
+        self.processor = DroneRPMProcessor(
+            samplerate=samplerate,
+            blade_count=blade_count,
+            min_rpm=1000,
+            max_rpm=20000,
+            n_fft=16384
+        )
 
         self.running = False
 
-        self.last_rpm = None
-        self.smoothed_rpm = None
+        # -------------------------------------------------
+        # GUI
+        # -------------------------------------------------
 
-        self.sample_rate = microphone.sample_rate
-        self.noise_suppressor = AdaptiveNoiseSuppressor()
+        self.create_interface()
 
-        self.create_gui()
+    # =====================================================
+    # GUI
+    # =====================================================
 
-    def create_gui(self):
-        self.root.title("DroneRPM | Acoustic Analysis")
-        self.root.geometry("1180x820")
-        self.root.minsize(980, 680)
+    def create_interface(self):
 
-        style = ttk.Style(self.root)
-        if "clam" in style.theme_names():
-            style.theme_use("clam")
-        self.root.configure(background="#111820")
-        style.configure(".", background="#111820", foreground="#DCE5E8", font=("Segoe UI", 9))
-        style.configure("TFrame", background="#111820")
-        style.configure("Panel.TFrame", background="#1B262E")
-        style.configure("TLabel", background="#111820", foreground="#DCE5E8")
-        style.configure("Muted.TLabel", background="#1B262E", foreground="#94A5A9")
-        style.configure("Value.TLabel", background="#1B262E", foreground="#67E8C1", font=("Segoe UI Semibold", 16))
-        style.configure("Title.TLabel", background="#111820", foreground="#F3F7F5", font=("Segoe UI Semibold", 18))
-        style.configure("TLabelFrame", background="#1B262E", foreground="#AFC1C3", bordercolor="#34434A")
-        style.configure("TLabelFrame.Label", background="#1B262E", foreground="#67E8C1", font=("Segoe UI Semibold", 9))
-        style.configure("TButton", background="#26363D", foreground="#EAF2EF", padding=(10, 6), bordercolor="#405159")
-        style.map("TButton", background=[("active", "#344850"), ("disabled", "#202B30")])
-        style.configure("TEntry", fieldbackground="#25333A", foreground="#EAF2EF", insertcolor="#EAF2EF")
-        style.configure("TCombobox", fieldbackground="#25333A", foreground="#EAF2EF", arrowcolor="#67E8C1")
-        style.configure("Accent.TButton", background="#087F69", foreground="#FFFFFF", padding=(12, 7))
-        style.map("Accent.TButton", background=[("active", "#0A9A7F")])
-        style.configure("TCheckbutton", background="#1B262E", foreground="#DCE5E8")
-        style.configure("TScale", background="#1B262E", troughcolor="#34434A")
-        style.configure("TNotebook", background="#111820", bordercolor="#34434A")
-        style.configure("TNotebook.Tab", background="#1B262E", foreground="#AFC1C3", padding=(14, 8))
-        style.map("TNotebook.Tab", background=[("selected", "#087F69")], foreground=[("selected", "#FFFFFF")])
+        # -------------------------------------------------
+        # Title
+        # -------------------------------------------------
 
-        shell = ttk.Frame(self.root, padding=(16, 12))
-        shell.pack(fill="both", expand=True)
-
-        heading = ttk.Frame(shell)
-        heading.pack(fill="x", pady=(0, 10))
-        ttk.Label(heading, text="DRONERPM", style="Title.TLabel").pack(side="left")
-        ttk.Label(heading, text="ACOUSTIC ROTOR ANALYSIS", foreground="#94A5A9").pack(side="left", padx=14, pady=(7, 0))
-
-        controls = ttk.LabelFrame(shell, text="Acquisition & Processing", padding=(12, 8))
-        controls.pack(fill="x", pady=(0, 10))
-        controls.columnconfigure(8, weight=1)
-
-        ttk.Label(controls, text="Blades").grid(row=0, column=0, sticky="w")
-        self.blade_var = tk.IntVar(value=2)
-        ttk.Combobox(controls, textvariable=self.blade_var, values=[2, 3, 4], width=5, state="readonly").grid(row=0, column=1, padx=(6, 16))
-        ttk.Label(controls, text="RPM range").grid(row=0, column=2, sticky="w")
-        self.min_rpm_var = tk.IntVar(value=1000)
-        self.max_rpm_var = tk.IntVar(value=20000)
-        ttk.Entry(controls, textvariable=self.min_rpm_var, width=8).grid(row=0, column=3, padx=(6, 4))
-        ttk.Label(controls, text="to").grid(row=0, column=4)
-        ttk.Entry(controls, textvariable=self.max_rpm_var, width=8).grid(row=0, column=5, padx=(4, 16))
-        ttk.Label(controls, text="Noise reduction").grid(row=0, column=6, sticky="w")
-        self.noise_mode_var = tk.StringVar(value="Spectral")
-        noise_mode_box = ttk.Combobox(controls, textvariable=self.noise_mode_var, values=["Spectral", "Wiener", "Off"], width=10, state="readonly")
-        noise_mode_box.grid(row=0, column=7, padx=(6, 10))
-        noise_mode_box.bind("<<ComboboxSelected>>", self.set_noise_mode)
-
-        ttk.Label(controls, text="Band-pass").grid(row=1, column=0, sticky="w", pady=(9, 0))
-        self.filter_var = tk.StringVar(value="Drone (80-3000 Hz)")
-        filter_box = ttk.Combobox(controls, textvariable=self.filter_var, values=["Drone (80-3000 Hz)", "Wide (40-8000 Hz)", "Voice (120-4000 Hz)"], width=20, state="readonly")
-        filter_box.grid(row=1, column=1, columnspan=2, sticky="w", padx=(6, 16), pady=(9, 0))
-        self.mains_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(controls, text="50/60 Hz hum", variable=self.mains_var).grid(row=1, column=3, columnspan=2, sticky="w", pady=(9, 0))
-        ttk.Label(controls, text="Strength").grid(row=1, column=5, sticky="e", pady=(9, 0))
-        self.strength_var = tk.DoubleVar(value=0.8)
-        ttk.Scale(controls, from_=0.0, to=2.0, variable=self.strength_var, command=self.set_noise_strength, length=120).grid(row=1, column=6, columnspan=2, sticky="w", padx=(6, 8), pady=(9, 0))
-        self.strength_label = ttk.Label(controls, text="0.8", width=4)
-        self.strength_label.grid(row=1, column=8, sticky="w", pady=(9, 0))
-
-        actions = ttk.Frame(controls, style="Panel.TFrame")
-        actions.grid(row=2, column=0, columnspan=10, sticky="e", pady=(10, 0))
-        self.start_button = ttk.Button(actions, text="Start", style="Accent.TButton", command=self.start)
-        self.start_button.pack(side="left", padx=3)
-        self.stop_button = ttk.Button(actions, text="Stop", command=self.stop, state="disabled")
-        self.stop_button.pack(side="left", padx=3)
-        self.calibrate_button = ttk.Button(actions, text="Calibrate noise", command=self.start_calibration)
-        self.calibrate_button.pack(side="left", padx=3)
-        self.reset_profile_button = ttk.Button(actions, text="Reset profile", command=self.reset_noise_profile)
-        self.reset_profile_button.pack(side="left", padx=3)
-
-        info_frame = ttk.Frame(shell)
-        info_frame.pack(fill="x", pady=(0, 10))
-        self.rpm_label = self.create_value(info_frame, "ROTOR SPEED", "----", 0)
-        self.bpf_label = self.create_value(info_frame, "BLADE-PASS", "----", 1)
-        self.snr_label = self.create_value(info_frame, "SIGNAL / NOISE", "----", 2)
-        self.confidence_label = self.create_value(info_frame, "CONFIDENCE", "----", 3)
-        self.status_label = self.create_value(info_frame, "STATE", "STOPPED", 4)
-
-        self.views = ttk.Notebook(shell)
-        self.views.pack(fill="both", expand=True)
-        waveform_frame = ttk.Frame(self.views, padding=5)
-        spectrum_frame = ttk.Frame(self.views, padding=5)
-        waterfall_frame = ttk.Frame(self.views, padding=5)
-        telemetry_frame = ttk.Frame(self.views, padding=5)
-        self.views.add(spectrum_frame, text="Spectrum")
-        self.views.add(waveform_frame, text="Waveform")
-        self.views.add(waterfall_frame, text="Waterfall")
-        self.views.add(telemetry_frame, text="RPM history")
-
-        self.waveform = WaveformPlot(waveform_frame)
-        self.waveform.set_show_raw(True)
-
-        plot_controls = ttk.Frame(spectrum_frame)
-        plot_controls.pack(fill="x", padx=4, pady=(0, 4))
-        self.spectrum = SpectrumPlot(spectrum_frame)
-        self.plot_harmonics_var = tk.BooleanVar(value=True)
-        self.plot_noise_var = tk.BooleanVar(value=True)
-        self.plot_peak_var = tk.BooleanVar(value=True)
-        self.plot_log_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(plot_controls, text="Harmonics", variable=self.plot_harmonics_var, command=lambda: self.spectrum.set_show_harmonics(self.plot_harmonics_var.get())).pack(side="left", padx=(4, 12))
-        ttk.Checkbutton(plot_controls, text="Noise floor", variable=self.plot_noise_var, command=lambda: self.spectrum.set_show_noise_floor(self.plot_noise_var.get())).pack(side="left", padx=12)
-        ttk.Checkbutton(plot_controls, text="Peak hold", variable=self.plot_peak_var, command=lambda: self.spectrum.set_show_peak_hold(self.plot_peak_var.get())).pack(side="left", padx=12)
-        ttk.Checkbutton(plot_controls, text="Log frequency", variable=self.plot_log_var, command=lambda: self.spectrum.set_log_frequency(self.plot_log_var.get())).pack(side="left", padx=12)
-        self.waterfall = WaterfallPlot(waterfall_frame)
-        self.telemetry = TelemetryPlot(telemetry_frame)
-
-        self.footer = ttk.Label(shell, text="Ready", style="Muted.TLabel", anchor="w")
-        self.footer.pack(fill="x", pady=(8, 0))
-
-    def create_value(
-        self,
-        parent,
-        title,
-        value,
-        column
-    ):
-
-        frame = ttk.Frame(
-            parent,
-            padding=(9, 5),
-            style="Panel.TFrame"
-        )
-
-        frame.grid(
-            row=0,
-            column=column,
-            sticky="ew"
-        )
-
-        parent.columnconfigure(
-            column,
-            weight=1
-        )
-
-        ttk.Label(
-            frame,
-            text=title,
-            style="Muted.TLabel"
-        ).pack()
-
-        label = ttk.Label(
-            frame,
-            text=value,
-            style="Value.TLabel"
-        )
-
-        label.pack()
-
-        return label
-
-    def set_noise_mode(self, _event=None):
-        modes = {
-            "Spectral": "spectral_subtraction",
-            "Wiener": "wiener",
-            "Off": "bypass"
-        }
-        self.noise_suppressor.set_mode(modes[self.noise_mode_var.get()])
-
-    def set_noise_strength(self, value):
-        strength = float(value)
-        self.noise_suppressor.set_strength(strength)
-        self.strength_label.config(text=f"{strength:.1f}")
-
-    def start_calibration(self):
-        self.noise_suppressor.start_calibration()
-        self.footer.config(text="Capturing ambient noise; keep the area around the microphone quiet")
-
-    def reset_noise_profile(self):
-        self.noise_suppressor.reset_profile()
-        self.footer.config(text="Noise profile cleared")
-
-    def filter_cutoffs(self):
-        presets = {
-            "Drone (80-3000 Hz)": (80, 3000),
-            "Wide (40-8000 Hz)": (40, 8000),
-            "Voice (120-4000 Hz)": (120, 4000)
-        }
-        return presets.get(self.filter_var.get(), (80, 3000))
-
-    def start(self):
-
-        try:
-
-            self.min_rpm_var.get()
-            self.max_rpm_var.get()
-
-        except tk.TclError:
-
-            self.footer.config(
-                text="Invalid RPM range"
+        title = tk.Label(
+            self.root,
+            text="DroneRPM-Acoustic",
+            font=(
+                "Arial",
+                24,
+                "bold"
             )
+        )
 
-            return
+        title.pack(
+            pady=10
+        )
 
-        self.running = True
+        subtitle = tk.Label(
+            self.root,
+            text=(
+                "Noise-Resistant Acoustic "
+                "Drone Propeller RPM Estimation"
+            ),
+            font=(
+                "Arial",
+                11
+            )
+        )
 
-        self.last_rpm = None
-        self.smoothed_rpm = None
+        subtitle.pack(
+            pady=(0, 10)
+        )
 
-        self.microphone.clear_queue()
+        # -------------------------------------------------
+        # Metrics
+        # -------------------------------------------------
 
-        self.microphone.start()
+        metrics = tk.Frame(
+            self.root
+        )
 
-        self.start_button.config(
+        metrics.pack(
+            fill="x",
+            padx=20,
+            pady=10
+        )
+
+        self.rpm_label = self.create_metric(
+            metrics,
+            "RPM",
+            "----"
+        )
+
+        self.bpf_label = self.create_metric(
+            metrics,
+            "BPF",
+            "--- Hz"
+        )
+
+        self.confidence_label = self.create_metric(
+            metrics,
+            "CONFIDENCE",
+            "-- %"
+        )
+
+        self.harmonic_label = self.create_metric(
+            metrics,
+            "HARMONICS",
+            "0/6"
+        )
+
+        # -------------------------------------------------
+        # Status
+        # -------------------------------------------------
+
+        status_frame = tk.Frame(
+            self.root
+        )
+
+        status_frame.pack(
+            fill="x",
+            padx=20
+        )
+
+        self.status_label = tk.Label(
+            status_frame,
+            text="STOPPED",
+            font=(
+                "Arial",
+                12,
+                "bold"
+            )
+        )
+
+        self.status_label.pack(
+            pady=5
+        )
+
+        # -------------------------------------------------
+        # Start / Stop buttons
+        # -------------------------------------------------
+
+        controls = tk.Frame(
+            self.root
+        )
+
+        controls.pack(
+            pady=5
+        )
+
+        self.start_button = ttk.Button(
+            controls,
+            text="START",
+            command=self.start
+        )
+
+        self.start_button.pack(
+            side="left",
+            padx=5
+        )
+
+        self.stop_button = ttk.Button(
+            controls,
+            text="STOP",
+            command=self.stop,
             state="disabled"
         )
 
-        self.stop_button.config(
-            state="normal"
+        self.stop_button.pack(
+            side="left",
+            padx=5
         )
 
-        self.status_label.config(
-            text="LISTENING"
+        # -------------------------------------------------
+        # Matplotlib figure
+        # -------------------------------------------------
+
+        self.figure = plt.Figure(
+            figsize=(11, 7),
+            dpi=100
         )
 
-        self.footer.config(
-            text="Microphone active"
+        self.ax_waveform = (
+            self.figure.add_subplot(311)
         )
 
-        self.process_audio()
+        self.ax_spectrum = (
+            self.figure.add_subplot(312)
+        )
+
+        self.ax_harmonic = (
+            self.figure.add_subplot(313)
+        )
+
+        self.figure.tight_layout(
+            h_pad=3
+        )
+
+        self.canvas = FigureCanvasTkAgg(
+            self.figure,
+            master=self.root
+        )
+
+        self.canvas.get_tk_widget().pack(
+            fill="both",
+            expand=True,
+            padx=20,
+            pady=10
+        )
+
+    def create_metric(
+        self,
+        parent,
+        title,
+        value
+    ):
+
+        frame = tk.Frame(
+            parent,
+            relief="ridge",
+            borderwidth=2
+        )
+
+        frame.pack(
+            side="left",
+            fill="both",
+            expand=True,
+            padx=5
+        )
+
+        title_label = tk.Label(
+            frame,
+            text=title,
+            font=(
+                "Arial",
+                11,
+                "bold"
+            )
+        )
+
+        title_label.pack(
+            pady=(8, 2)
+        )
+
+        value_label = tk.Label(
+            frame,
+            text=value,
+            font=(
+                "Arial",
+                22,
+                "bold"
+            )
+        )
+
+        value_label.pack(
+            pady=(2, 8)
+        )
+
+        return value_label
+
+    # =====================================================
+    # Microphone
+    # =====================================================
+
+    def start(self):
+
+        if self.running:
+            return
+
+        try:
+
+            self.microphone.clear_queue()
+
+            self.microphone.start()
+
+            self.processor.reset()
+
+            self.running = True
+
+            self.start_button.config(
+                state="disabled"
+            )
+
+            self.stop_button.config(
+                state="normal"
+            )
+
+            self.status_label.config(
+                text="LISTENING"
+            )
+
+            self.update()
+
+        except Exception as error:
+
+            self.status_label.config(
+                text=f"ERROR: {error}"
+            )
 
     def stop(self):
+
+        if not self.running:
+            return
 
         self.running = False
 
@@ -294,230 +360,408 @@ class Dashboard:
             text="STOPPED"
         )
 
-        self.footer.config(
-            text="Microphone stopped"
-        )
+    # =====================================================
+    # Processing update
+    # =====================================================
 
-    def process_audio(self):
+    def update(self):
 
         if not self.running:
             return
 
-        audio = self.microphone.get_audio()
-
-        if audio is not None:
-
-            self.analyze(audio)
-
-        self.root.after(
-            40,
-            self.process_audio
-        )
-
-    def analyze(self, audio):
-
-        # ==========================
-        # PREPROCESSING
-        # ==========================
-
-        low_cut, high_cut = self.filter_cutoffs()
-        filtered = bandpass_filter(
-            audio,
-            self.sample_rate,
-            low_cut=low_cut,
-            high_cut=min(high_cut, self.sample_rate * 0.48),
-            zero_phase=True
-        )
-
-        if self.mains_var.get():
-            filtered = mains_notch_filter(filtered, self.sample_rate, mains_freq=50, num_harmonics=3)
-            filtered = mains_notch_filter(filtered, self.sample_rate, mains_freq=60, num_harmonics=3)
-
-        was_calibrating = self.noise_suppressor.is_calibrating
-        cleaned = self.noise_suppressor.process(filtered)
-        if was_calibrating and self.noise_suppressor.is_calibrating:
-            self.footer.config(text=f"Capturing ambient noise ({len(self.noise_suppressor._calib_frames)}/15)")
-        elif was_calibrating:
-            self.footer.config(text="Ambient noise profile ready")
-
-        cleaned_peak = float(max(np.max(np.abs(cleaned)), 1e-12))
-        cleaned = normalize_signal(
-            cleaned
-        )
-
-        # ==========================
-        # FFT
-        # ==========================
-
-        frequencies, magnitude = compute_fft(
-            cleaned,
-            self.sample_rate
-        )
-
-        if len(frequencies) == 0:
-            return
-
-        # ==========================
-        # BPF DETECTION
-        # ==========================
-
         try:
 
-            min_rpm = self.min_rpm_var.get()
-            max_rpm = self.max_rpm_var.get()
-            blade_count = self.blade_var.get()
+            audio = self.microphone.get_audio()
 
-        except tk.TclError:
+            if audio is not None:
 
-            return
-
-        detection = detect_bpf(
-            frequencies,
-            magnitude,
-            min_rpm=min_rpm,
-            max_rpm=max_rpm,
-            blade_count=blade_count
-        )
-
-        bpf = None
-        rpm = None
-        snr = 0
-        confidence = 0
-
-        if detection is not None:
-
-            bpf = detection["bpf"]
-
-            rpm = calculate_rpm(
-                bpf,
-                blade_count
-            )
-
-            snr = calculate_snr(
-                magnitude,
-                frequencies,
-                bpf
-            )
-
-            confidence = calculate_confidence(
-                snr,
-                detection["score"]
-            )
-
-        # ==========================
-        # RPM SMOOTHING
-        # ==========================
-
-        if rpm is not None:
-
-            if self.smoothed_rpm is None:
-
-                self.smoothed_rpm = rpm
-
-            else:
-
-                alpha = 0.25
-
-                self.smoothed_rpm = (
-                    alpha * rpm +
-                    (1 - alpha) *
-                    self.smoothed_rpm
+                result = self.processor.process(
+                    audio
                 )
 
-            self.last_rpm = self.smoothed_rpm
+                self.update_metrics(
+                    result
+                )
 
-        # ==========================
-        # UPDATE GUI
-        # ==========================
+                self.update_plots(
+                    result
+                )
 
-        self.waveform.update(
-            cleaned,
-            self.sample_rate,
-            raw_signal=normalize_signal(audio)
-        )
+        except Exception as error:
 
-        self.spectrum.update(
-            frequencies,
-            magnitude,
-            bpf,
-            harmonics=detection.get("harmonics") if detection else None,
-            noise_floor=self.noise_floor_for_plot(len(audio), cleaned_peak),
-            search_range=detection.get("search_range") if detection else None,
-            rpm=self.last_rpm
-        )
-        self.waterfall.update(frequencies, magnitude)
-        self.telemetry.update(self.last_rpm if rpm is not None else None, confidence)
-
-        if self.last_rpm is not None:
-
-            self.rpm_label.config(
-                text=f"{self.last_rpm:.0f}"
+            self.status_label.config(
+                text=f"PROCESSING ERROR: {error}"
             )
 
-        else:
+        self.root.after(
+            100,
+            self.update
+        )
+
+    # =====================================================
+    # Metrics
+    # =====================================================
+
+    def update_metrics(
+        self,
+        result
+    ):
+
+        rpm = result.get(
+            "rpm"
+        )
+
+        bpf = result.get(
+            "bpf"
+        )
+
+        confidence = result.get(
+            "confidence",
+            0
+        )
+
+        harmonics = result.get(
+            "detected_harmonics",
+            0
+        )
+
+        if rpm is None:
 
             self.rpm_label.config(
                 text="----"
             )
 
-        if bpf is not None:
+        else:
+
+            self.rpm_label.config(
+                text=f"{rpm:,.0f}"
+            )
+
+        if bpf is None:
+
+            self.bpf_label.config(
+                text="--- Hz"
+            )
+
+        else:
 
             self.bpf_label.config(
                 text=f"{bpf:.1f} Hz"
             )
 
-            self.snr_label.config(
-                text=f"{snr:.1f} dB"
+        self.confidence_label.config(
+            text=f"{confidence:.0f}%"
+        )
+
+        self.harmonic_label.config(
+            text=f"{harmonics}/6"
+        )
+
+        if confidence >= 80:
+
+            self.status_label.config(
+                text="SIGNAL: HIGH CONFIDENCE"
             )
 
-            self.confidence_label.config(
-                text=f"{confidence:.0f}%"
+        elif confidence >= 60:
+
+            self.status_label.config(
+                text="SIGNAL: GOOD"
             )
 
-            if confidence >= 70:
+        elif confidence >= 40:
 
-                self.status_label.config(
-                    text="RPM DETECTED"
-                )
+            self.status_label.config(
+                text="SIGNAL: MODERATE"
+            )
 
-            elif confidence >= 40:
+        elif rpm is not None:
 
-                self.status_label.config(
-                    text="LOW CONFIDENCE"
-                )
-
-            else:
-
-                self.status_label.config(
-                    text="UNCERTAIN"
-                )
+            self.status_label.config(
+                text="SIGNAL: LOW CONFIDENCE"
+            )
 
         else:
 
-            self.bpf_label.config(
-                text="----"
-            )
-
-            self.snr_label.config(
-                text="----"
-            )
-
-            self.confidence_label.config(
-                text="----"
-            )
-
             self.status_label.config(
-                text="NO SIGNAL"
+                text="LISTENING — NO VALID BPF"
             )
 
-    def noise_floor_for_plot(self, signal_length, normalization_peak):
-        profile = self.noise_suppressor.profile.noise_magnitude
-        expected_bins = signal_length // 2 + 1
-        if profile is None or len(profile) != expected_bins:
-            return None
+    # =====================================================
+    # Plots
+    # =====================================================
 
-        noise_floor = profile / (signal_length * normalization_peak)
-        if len(noise_floor) > 2:
-            noise_floor = noise_floor.copy()
-            noise_floor[1:-1] *= 2.0
-        return noise_floor.astype("float32")
+    def update_plots(
+        self,
+        result
+    ):
+
+        waveform = result.get(
+            "waveform"
+        )
+
+        frequencies = result.get(
+            "frequencies"
+        )
+
+        magnitude = result.get(
+            "magnitude"
+        )
+
+        peaks = result.get(
+            "peaks",
+            []
+        )
+
+        bpf = result.get(
+            "bpf"
+        )
+
+        # -------------------------------------------------
+        # Waveform
+        # -------------------------------------------------
+
+        self.ax_waveform.clear()
+
+        if (
+            waveform is not None
+            and len(waveform) > 0
+        ):
+
+            time = (
+                np.arange(
+                    len(waveform)
+                )
+                /
+                self.samplerate
+            )
+
+            # Display only recent audio
+            # to keep the plot readable.
+
+            max_samples = min(
+                len(waveform),
+                self.samplerate
+            )
+
+            self.ax_waveform.plot(
+                time[:max_samples],
+                waveform[:max_samples]
+            )
+
+        self.ax_waveform.set_title(
+            "Time-Domain Waveform"
+        )
+
+        self.ax_waveform.set_xlabel(
+            "Time (seconds)"
+        )
+
+        self.ax_waveform.set_ylabel(
+            "Amplitude"
+        )
+
+        self.ax_waveform.grid(
+            True,
+            alpha=0.25
+        )
+
+        # -------------------------------------------------
+        # Spectrum
+        # -------------------------------------------------
+
+        self.ax_spectrum.clear()
+
+        if (
+            frequencies is not None
+            and magnitude is not None
+            and len(frequencies) > 0
+        ):
+
+            self.ax_spectrum.plot(
+                frequencies,
+                magnitude
+            )
+
+        # BPF marker
+
+        if bpf is not None:
+
+            self.ax_spectrum.axvline(
+                bpf,
+                linestyle="--",
+                linewidth=2
+            )
+
+            self.ax_spectrum.text(
+                bpf,
+                self.ax_spectrum.get_ylim()[1]
+                * 0.85,
+                f"BPF {bpf:.1f} Hz",
+                rotation=90,
+                verticalalignment="top"
+            )
+
+        # -------------------------------------------------
+        # Other detected peaks
+        # -------------------------------------------------
+
+        for peak in peaks:
+
+            frequency = peak[
+                "frequency"
+            ]
+
+            amplitude = peak[
+                "magnitude"
+            ]
+
+            self.ax_spectrum.plot(
+                frequency,
+                amplitude,
+                marker="o"
+            )
+
+        self.ax_spectrum.set_title(
+            "Frequency Spectrum"
+        )
+
+        self.ax_spectrum.set_xlabel(
+            "Frequency (Hz)"
+        )
+
+        self.ax_spectrum.set_ylabel(
+            "Magnitude"
+        )
+
+        self.ax_spectrum.set_xlim(
+            20,
+            3000
+        )
+
+        self.ax_spectrum.grid(
+            True,
+            alpha=0.25
+        )
+
+        # -------------------------------------------------
+        # Harmonic plot
+        # -------------------------------------------------
+
+        self.ax_harmonic.clear()
+
+        if bpf is not None:
+
+            harmonic_numbers = np.arange(
+                1,
+                7
+            )
+
+            harmonic_frequencies = (
+                bpf *
+                harmonic_numbers
+            )
+
+            harmonic_amplitudes = []
+
+            for harmonic_frequency in (
+                harmonic_frequencies
+            ):
+
+                amplitude = 0.0
+
+                if peaks:
+
+                    nearest = min(
+                        peaks,
+                        key=lambda peak:
+                        abs(
+                            peak["frequency"]
+                            -
+                            harmonic_frequency
+                        )
+                    )
+
+                    error = abs(
+                        nearest["frequency"]
+                        -
+                        harmonic_frequency
+                    )
+
+                    if error <= max(
+                        harmonic_frequency * 0.04,
+                        8
+                    ):
+
+                        amplitude = (
+                            nearest["magnitude"]
+                        )
+
+                harmonic_amplitudes.append(
+                    amplitude
+                )
+
+            self.ax_harmonic.bar(
+                harmonic_numbers,
+                harmonic_amplitudes
+            )
+
+            self.ax_harmonic.set_xticks(
+                harmonic_numbers
+            )
+
+            self.ax_harmonic.set_xticklabels(
+                [
+                    f"{n}×"
+                    for n in harmonic_numbers
+                ]
+            )
+
+        self.ax_harmonic.set_title(
+            "BPF Harmonic Structure"
+        )
+
+        self.ax_harmonic.set_xlabel(
+            "Harmonic"
+        )
+
+        self.ax_harmonic.set_ylabel(
+            "Magnitude"
+        )
+
+        self.ax_harmonic.grid(
+            True,
+            axis="y",
+            alpha=0.25
+        )
+
+        self.canvas.draw_idle()
+
+    # =====================================================
+    # Close
+    # =====================================================
+
+    def close(self):
+
+        self.running = False
+
+        try:
+            self.microphone.stop()
+        except Exception:
+            pass
+
+        self.root.destroy()
+
+
+def run_dashboard():
+
+    root = tk.Tk()
+
+    app = DroneRPMDashboard(
+        root,
+        samplerate=44100,
+        device=1,
+        blade_count=2
+    )
+
+    root.mainloop()

@@ -1,24 +1,33 @@
-# Python virtual environment
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Virtual environment
 .venv/
 venv/
 env/
-
-# Python cache
-__pycache__/
-*.py[cod]
 
 # IDE
 .vscode/
 .idea/
 
+# Audio recordings
+data/recordings/
+*.wav
+*.mp3
+*.flac
+
+# Generated results
+data/results/
+
 # OS
 .DS_Store
 Thumbs.db
 
-# Project-generated data
-data/recordings/*
-data/results/*
+# Python tools
+.pytest_cache/
+.mypy_cache/
 
-# Keep folder structure
-!data/recordings/.gitkeep
-!data/results/.gitkeep
+# Secrets
+.env
