@@ -4,6 +4,24 @@ import numpy as np
 DEFAULT_N_FFT = 16384
 
 
+def compute_fft(signal, samplerate=44100, n_fft=DEFAULT_N_FFT):
+    """Backward-compatible FFT helper used by tests and visualization modules."""
+    return calculate_fft(
+        signal,
+        samplerate=samplerate,
+        n_fft=n_fft
+    )
+
+
+def compute_spectrum_db(magnitude, ref_val=1.0, min_db=-120.0):
+    """Backward-compatible magnitude-to-dB helper."""
+    return magnitude_to_db(
+        magnitude,
+        reference=ref_val,
+        minimum_db=min_db
+    )
+
+
 def prepare_signal(signal):
     """
     Convert audio input to a clean float32 NumPy array.

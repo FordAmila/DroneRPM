@@ -17,8 +17,13 @@ class Microphone:
         self.channels = channels
         self.device = device
 
-        self.audio_queue = queue.Queue()
+        self.audio_queue = queue.Queue(maxsize=100)
         self.stream = None
+        self.last_status = None
+        self.overflow_count = 0
+        self.underflow_count = 0
+        self.last_rms = 0.0
+        self.last_peak = 0.0
 
     # ---------------------------------------------------------
     # DEVICE FUNCTIONS
@@ -70,11 +75,37 @@ class Microphone:
 
     def _callback(self, indata, frames, time, status):
         if status:
-            print("Audio status:", status)
+            self.last_status = str(status)
+            status_text = str(status).lower()
+            if "overflow" in status_text:
+                self.overflow_count += 1
+            elif "underflow" in status_text:
+                self.underflow_count += 1
 
         if indata is not None:
-            audio = indata[:, 0].copy()
-            self.audio_queue.put(audio)
+            if indata.ndim > 1:
+                if self.channels == 1:
+                    audio = indata[:, 0].copy()
+                else:
+                    audio = np.mean(indata, axis=1, dtype=np.float32)
+            else:
+                audio = np.asarray(indata, dtype=np.float32).copy()
+
+            self.last_rms = float(np.sqrt(np.mean(audio ** 2)))
+            self.last_peak = float(np.max(np.abs(audio)))
+
+            try:
+                self.audio_queue.put_nowait(audio)
+            except queue.Full:
+                self.overflow_count += 1
+                try:
+                    self.audio_queue.get_nowait()
+                except queue.Empty:
+                    pass
+                try:
+                    self.audio_queue.put_nowait(audio)
+                except queue.Full:
+                    pass
 
     # ---------------------------------------------------------
     # START
@@ -235,3 +266,25 @@ class Microphone:
 
     def is_running(self):
         return self.stream is not None and self.stream.active
+
+    def get_diagnostics(self):
+        device_name = None
+        if self.device is not None:
+            try:
+                device_name = sd.query_devices(self.device)["name"]
+            except Exception:
+                device_name = str(self.device)
+
+        return {
+            "device": device_name,
+            "device_index": self.device,
+            "samplerate": self.samplerate,
+            "channels": self.channels,
+            "rms": self.last_rms,
+            "peak": self.last_peak,
+            "running": self.is_running(),
+            "overflow_count": self.overflow_count,
+            "underflow_count": self.underflow_count,
+            "buffer_size": self.audio_queue.qsize(),
+            "last_status": self.last_status,
+        }

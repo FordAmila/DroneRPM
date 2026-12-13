@@ -78,8 +78,8 @@ def detect_bpf(
     peaks = detect_peaks(
         frequencies,
         magnitude,
-        min_frequency=min_bpf,
-        max_frequency=max_bpf,
+        min_frequency=20.0,
+        max_frequency=3000.0,
         prominence_ratio=prominence_ratio,
         distance_hz=10.0,
         max_peaks=50
@@ -113,6 +113,9 @@ def detect_bpf(
     for peak in peaks:
 
         frequency = peak["frequency"]
+
+        if frequency < min_bpf or frequency > max_bpf:
+            continue
 
         # -----------------------------------------------------
         # Amplitude score
@@ -200,6 +203,9 @@ def detect_bpf(
             )
         })
 
+    if not candidates:
+        return None
+
     # ---------------------------------------------------------
     # Sort candidates
     # ---------------------------------------------------------
@@ -213,6 +219,31 @@ def detect_bpf(
         return None
 
     best = candidates[0]
+
+    rejection_reason = None
+
+    if (
+        len(candidates) > 1
+        and (best["score"] - candidates[1]["score"]) < 0.08
+    ):
+        rejection_reason = "Ambiguous competing BPF candidates"
+        return {
+            "bpf": None,
+            "rpm": None,
+            "score": float(best["score"]),
+            "candidate_scores": candidates,
+            "candidates": candidates,
+            "peaks": peaks,
+            "detection_status": "AMBIGUOUS",
+            "rejection_reason": rejection_reason,
+            "harmonic_score": float(best["harmonic_score"]),
+            "prominence_score": float(best["prominence_score"]),
+            "detected_harmonics": 0,
+            "harmonics": [],
+            "amplitude_score": float(best["amplitude_score"]),
+            "prominence": float(best["prominence"]),
+            "magnitude": float(best["magnitude"]),
+        }
 
     # ---------------------------------------------------------
     # Get harmonic information
@@ -243,7 +274,12 @@ def detect_bpf(
     # Reject extremely weak candidates
     # ---------------------------------------------------------
 
-    if best["score"] < 0.20:
+    if best["score"] < 0.35:
+        rejection_reason = "Candidate score below detection threshold"
+        return None
+
+    if detected_harmonics < 2:
+        rejection_reason = "Insufficient harmonic structure"
         return None
 
     return {
@@ -287,7 +323,9 @@ def detect_bpf(
 
         "peaks": peaks,
 
-        "candidates": candidates
+        "candidates": candidates,
+        "detection_status": "VALID",
+        "rejection_reason": rejection_reason
     }
 
 

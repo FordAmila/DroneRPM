@@ -1,7 +1,12 @@
 import numpy as np
+from collections import deque
 
-from processing.filtering import process_filter_chain
+from processing.filtering import process_filter_chain, rms_level, peak_level
 from processing.fft_analysis import get_spectrum
+from processing.noise_reduction import (
+    estimate_noise_spectrum,
+    spectral_noise_reduction,
+)
 
 from detection.peak_detection import detect_peaks
 from detection.bpf_detection import detect_bpf
@@ -67,6 +72,15 @@ class DroneRPMProcessor:
         )
 
         self.previous_rpm = None
+        self.noise_profile = None
+        self.noise_reduction_enabled = True
+        self.noise_reduction_strength = 1.0
+        self.minimum_confidence = 40.0
+        self.last_valid_rpm = None
+        self.last_valid_bpf = None
+        self.valid_detection_count = 0
+        self.rejected_detection_count = 0
+        self.rpm_history = deque(maxlen=300)
 
     def reset(self):
         """
@@ -77,6 +91,32 @@ class DroneRPMProcessor:
         self.confidence_tracker.reset()
 
         self.previous_rpm = None
+        self.last_valid_rpm = None
+        self.last_valid_bpf = None
+        self.valid_detection_count = 0
+        self.rejected_detection_count = 0
+        self.rpm_history.clear()
+
+    def calibrate_noise(self, audio):
+        """Create a spectral noise profile from motor-off microphone audio."""
+        profile = estimate_noise_spectrum(
+            audio,
+            samplerate=self.samplerate,
+            n_fft=self.n_fft
+        )
+        if profile is None:
+            return False
+        self.noise_profile = profile
+        return True
+
+    def reset_noise_profile(self):
+        self.noise_profile = None
+
+    def set_noise_reduction(self, enabled, strength=1.0):
+        self.noise_reduction_enabled = bool(enabled)
+        self.noise_reduction_strength = float(
+            np.clip(strength, 0.0, 2.0)
+        )
 
     def process(self, audio):
         """
@@ -116,12 +156,29 @@ class DroneRPMProcessor:
             notch_frequency=60.0
         )
 
+        raw_rms = rms_level(audio)
+        raw_peak = peak_level(audio)
+        clipping = bool(raw_peak >= 0.99)
+
+        analysis_signal = filtered
+        if (
+            self.noise_reduction_enabled
+            and self.noise_profile is not None
+            and len(filtered) >= self.n_fft
+        ):
+            analysis_signal = spectral_noise_reduction(
+                filtered,
+                noise_profile=self.noise_profile,
+                n_fft=self.n_fft,
+                reduction_strength=self.noise_reduction_strength
+            )
+
         # -------------------------------------------------
         # 2. FFT
         # -------------------------------------------------
 
         frequencies, magnitude, db = get_spectrum(
-            filtered,
+            analysis_signal,
             samplerate=self.samplerate,
             n_fft=self.n_fft,
             min_frequency=20.0,
@@ -131,8 +188,37 @@ class DroneRPMProcessor:
         if len(frequencies) == 0:
 
             return self.empty_result(
-                waveform=filtered
+                waveform=filtered,
+                rms_db=None
             )
+
+        noise_profile_spectrum = None
+        snr_db = None
+        if self.noise_profile is not None:
+            freq_bins = np.fft.rfftfreq(
+                self.n_fft,
+                d=1.0 / self.samplerate
+            )
+            mask = (
+                (freq_bins >= 20.0) &
+                (freq_bins <= 3000.0)
+            )
+            noise_profile_spectrum = self.noise_profile[mask]
+            if (
+                len(noise_profile_spectrum) == len(magnitude)
+                and len(noise_profile_spectrum) > 0
+            ):
+                signal_peak = float(np.max(magnitude))
+                noise_floor = float(
+                    np.percentile(noise_profile_spectrum, 50)
+                )
+                if noise_floor > 1e-12:
+                    snr_db = float(
+                        20.0 * np.log10(
+                            max(signal_peak, 1e-12) /
+                            noise_floor
+                        )
+                    )
 
         # -------------------------------------------------
         # 3. Peak detection
@@ -167,6 +253,7 @@ class DroneRPMProcessor:
             confidence = self.confidence_tracker.update(
                 0.0
             )
+            self.rejected_detection_count += 1
 
             return {
                 "waveform": filtered,
@@ -183,6 +270,18 @@ class DroneRPMProcessor:
                 "harmonics": [],
                 "bpf_score": 0.0,
                 "prominence_score": 0.0,
+                "snr_db": snr_db,
+                "rms": raw_rms,
+                "peak": raw_peak,
+                "clipping": clipping,
+                "noise_calibrated": self.noise_profile is not None,
+                "noise_profile": noise_profile_spectrum,
+                "detection_status": "NO SIGNAL",
+                "rejection_reason": "No valid harmonic BPF candidate",
+                "candidates": [],
+                "average_rpm": self.average_rpm(),
+                "last_valid_rpm": self.last_valid_rpm,
+                "last_valid_bpf": self.last_valid_bpf,
             }
 
         # -------------------------------------------------
@@ -216,7 +315,7 @@ class DroneRPMProcessor:
             prominence_score=bpf_result[
                 "prominence_score"
             ],
-            snr_db=None,
+            snr_db=snr_db,
             detected_harmonics=bpf_result[
                 "detected_harmonics"
             ],
@@ -232,6 +331,19 @@ class DroneRPMProcessor:
 
         self.previous_rpm = raw_rpm
 
+        if confidence < self.minimum_confidence:
+            detection_status = "LOW CONFIDENCE"
+            valid_rpm = None
+            valid_bpf = None
+        else:
+            detection_status = "VALID"
+            valid_rpm = smooth_rpm
+            valid_bpf = bpf_result["bpf"]
+            self.last_valid_rpm = float(smooth_rpm)
+            self.last_valid_bpf = float(bpf_result["bpf"])
+            self.valid_detection_count += 1
+            self.rpm_history.append(float(smooth_rpm))
+
         return {
             "waveform": filtered,
 
@@ -243,11 +355,9 @@ class DroneRPMProcessor:
 
             "peaks": peaks,
 
-            "bpf": bpf_result[
-                "bpf"
-            ],
+            "bpf": valid_bpf,
 
-            "rpm": smooth_rpm,
+            "rpm": valid_rpm,
 
             "raw_rpm": raw_rpm,
 
@@ -276,11 +386,24 @@ class DroneRPMProcessor:
                 bpf_result[
                     "prominence_score"
                 ],
+            "snr_db": snr_db,
+            "rms": raw_rms,
+            "peak": raw_peak,
+            "clipping": clipping,
+            "noise_calibrated": self.noise_profile is not None,
+            "noise_profile": noise_profile_spectrum,
+            "detection_status": detection_status,
+            "rejection_reason": bpf_result.get("rejection_reason"),
+            "candidates": bpf_result.get("candidates", []),
+            "average_rpm": self.average_rpm(),
+            "last_valid_rpm": self.last_valid_rpm,
+            "last_valid_bpf": self.last_valid_bpf,
         }
 
     def empty_result(
         self,
-        waveform=None
+        waveform=None,
+        rms_db=None
     ):
         """
         Return a consistent empty result.
@@ -308,4 +431,21 @@ class DroneRPMProcessor:
             "harmonics": [],
             "bpf_score": 0.0,
             "prominence_score": 0.0,
+            "snr_db": rms_db,
+            "rms": float(rms_level(waveform)) if len(waveform) else 0.0,
+            "peak": float(peak_level(waveform)) if len(waveform) else 0.0,
+            "clipping": bool(len(waveform) and peak_level(waveform) >= 0.99),
+            "noise_calibrated": self.noise_profile is not None,
+            "noise_profile": None,
+            "detection_status": "NO SIGNAL",
+            "rejection_reason": "Insufficient audio for FFT",
+            "candidates": [],
+            "average_rpm": self.average_rpm(),
+            "last_valid_rpm": self.last_valid_rpm,
+            "last_valid_bpf": self.last_valid_bpf,
         }
+
+    def average_rpm(self):
+        if not self.rpm_history:
+            return None
+        return float(np.mean(np.asarray(list(self.rpm_history), dtype=np.float64)))

@@ -8,7 +8,7 @@ mic = Microphone(
     samplerate=44100,
     blocksize=4096,
     channels=1,
-    device=1
+    device=None
 )
 
 mic.print_input_devices()

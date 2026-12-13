@@ -35,7 +35,7 @@ class DroneRPMDashboard:
         self,
         root,
         samplerate=44100,
-        device=1,
+        device=None,
         blade_count=2
     ):
 
@@ -178,20 +178,89 @@ class DroneRPMDashboard:
     def create_interface(self):
 
         # -------------------------------------------------
-        # Main container
+        # Main shell and navigation
         # -------------------------------------------------
 
-        main = tk.Frame(
-            self.root,
-            bg=self.BG
-        )
+        shell = tk.Frame(self.root, bg=self.BG)
+        shell.pack(fill="both", expand=True)
 
-        main.pack(
-            fill="both",
-            expand=True,
-            padx=24,
-            pady=20
+        sidebar = tk.Frame(
+            shell,
+            bg="#0B0F14",
+            width=190,
+            highlightthickness=1,
+            highlightbackground=self.GRID
         )
+        sidebar.pack(side="left", fill="y")
+        sidebar.pack_propagate(False)
+
+        brand = tk.Label(
+            sidebar,
+            text="DRONERPM",
+            font=("Segoe UI", 14, "bold"),
+            fg=self.TEXT,
+            bg="#0B0F14"
+        )
+        brand.pack(anchor="w", padx=18, pady=(20, 2))
+
+        brand_subtitle = tk.Label(
+            sidebar,
+            text="ACOUSTIC PROPULSION",
+            font=("Segoe UI", 7, "bold"),
+            fg=self.MUTED,
+            bg="#0B0F14"
+        )
+        brand_subtitle.pack(anchor="w", padx=18, pady=(0, 18))
+
+        self.nav_buttons = {}
+        sections = [
+            ("OVERVIEW", "OVERVIEW"),
+            ("LIVE MONITORING", "LIVE"),
+            ("SIGNAL ANALYSIS", "ANALYSIS"),
+            ("RPM HISTORY", "HISTORY"),
+            ("CALIBRATION", "CALIBRATION"),
+            ("CONFIGURATION", "CONFIGURATION"),
+            ("SYSTEM DIAGNOSTICS", "DIAGNOSTICS"),
+            ("ABOUT", "ABOUT"),
+        ]
+
+        for label, section in sections:
+            button = tk.Button(
+                sidebar,
+                text=label,
+                command=lambda s=section: self.show_section(s),
+                bd=0,
+                relief="flat",
+                cursor="hand2",
+                anchor="w",
+                padx=18,
+                pady=9,
+                font=("Segoe UI", 9, "bold"),
+                fg=self.MUTED,
+                bg="#0B0F14",
+                activebackground=self.PANEL,
+                activeforeground=self.TEXT
+            )
+            button.pack(fill="x", pady=1)
+            self.nav_buttons[section] = button
+
+        sidebar_footer = tk.Label(
+            sidebar,
+            text="ENGINEERING MONITOR\nLOCAL SESSION",
+            justify="left",
+            font=("Segoe UI", 7),
+            fg=self.MUTED,
+            bg="#0B0F14"
+        )
+        sidebar_footer.pack(side="bottom", anchor="w", padx=18, pady=16)
+
+        content = tk.Frame(shell, bg=self.BG)
+        content.pack(side="left", fill="both", expand=True)
+
+        main = tk.Frame(content, bg=self.BG)
+        main.pack(fill="both", expand=True, padx=24, pady=20)
+        self.content_frame = content
+        self.overview_frame = main
 
         # -------------------------------------------------
         # HEADER
@@ -727,6 +796,291 @@ class DroneRPMDashboard:
             fg=color
         )
 
+    def show_section(self, section):
+        """Switch between the visible dashboard workspaces."""
+        for name, button in self.nav_buttons.items():
+            if name == section:
+                button.config(
+                    fg=self.ACCENT,
+                    bg=self.PANEL
+                )
+            else:
+                button.config(
+                    fg=self.MUTED,
+                    bg="#0B0F14"
+                )
+
+        if section == "OVERVIEW":
+            if hasattr(self, "section_frame") and self.section_frame.winfo_exists():
+                self.section_frame.pack_forget()
+            self.overview_frame.pack(
+                fill="both",
+                expand=True,
+                padx=24,
+                pady=20
+            )
+            return
+
+        if section in ("LIVE", "ANALYSIS", "HISTORY"):
+            if hasattr(self, "section_frame") and self.section_frame.winfo_exists():
+                self.section_frame.pack_forget()
+            self.overview_frame.pack(
+                fill="both",
+                expand=True,
+                padx=24,
+                pady=20
+            )
+            if section == "LIVE":
+                self.set_status("LIVE MONITOR", self.ACCENT)
+            elif section == "ANALYSIS":
+                self.set_status("SIGNAL ANALYSIS", self.ACCENT)
+            else:
+                self.set_status("RPM HISTORY", self.ACCENT)
+            return
+
+        self.overview_frame.pack_forget()
+
+        if not hasattr(self, "section_frame"):
+            self.section_frame = tk.Frame(
+                self.content_frame,
+                bg=self.BG
+            )
+
+        self.section_frame.pack(
+            fill="both",
+            expand=True,
+            padx=24,
+            pady=20
+        )
+
+        for child in self.section_frame.winfo_children():
+            child.destroy()
+
+        title = tk.Label(
+            self.section_frame,
+            text=section,
+            font=("Segoe UI", 22, "bold"),
+            fg=self.TEXT,
+            bg=self.BG
+        )
+        title.pack(anchor="w", pady=(4, 18))
+
+        if section == "CALIBRATION":
+            self.build_calibration_page()
+        elif section == "CONFIGURATION":
+            self.build_configuration_page()
+        elif section == "DIAGNOSTICS":
+            self.build_diagnostics_page()
+        elif section == "ABOUT":
+            self.build_about_page()
+
+    def build_calibration_page(self):
+        panel = tk.Frame(
+            self.section_frame,
+            bg=self.PANEL,
+            highlightthickness=1,
+            highlightbackground=self.GRID
+        )
+        panel.pack(fill="x", padx=0, pady=8)
+
+        tk.Label(
+            panel,
+            text="NOISE CALIBRATION",
+            font=("Segoe UI", 11, "bold"),
+            fg=self.ACCENT,
+            bg=self.PANEL
+        ).pack(anchor="w", padx=18, pady=(14, 6))
+
+        tk.Label(
+            panel,
+            text="Turn the motor OFF. Then capture five seconds of ambient microphone audio.",
+            font=("Segoe UI", 10),
+            fg=self.TEXT,
+            bg=self.PANEL
+        ).pack(anchor="w", padx=18)
+
+        self.calibration_status = tk.Label(
+            panel,
+            text="Noise profile: NOT CALIBRATED",
+            font=("Segoe UI", 10, "bold"),
+            fg=self.YELLOW,
+            bg=self.PANEL
+        )
+        self.calibration_status.pack(anchor="w", padx=18, pady=(12, 12))
+
+        ttk.Button(
+            panel,
+            text="CALIBRATE NOISE - 5 SEC",
+            command=self.start_noise_calibration,
+            style="Start.TButton"
+        ).pack(anchor="w", padx=18, pady=(0, 18))
+
+    def start_noise_calibration(self):
+        if self.running:
+            self.calibration_status.config(
+                text="Stop monitoring before calibrating background noise.",
+                fg=self.YELLOW
+            )
+            return
+
+        self.microphone.clear_queue()
+        try:
+            self.microphone.start()
+        except Exception as error:
+            self.calibration_status.config(
+                text=f"Calibration failed: {error}",
+                fg=self.RED
+            )
+            return
+
+        self.calibration_status.config(
+            text="Calibrating... 5 seconds",
+            fg=self.ACCENT
+        )
+        self.calibration_samples = []
+        self.collect_calibration_audio()
+
+    def collect_calibration_audio(self):
+        if not hasattr(self, "calibration_samples"):
+            return
+
+        elapsed = getattr(self, "calibration_elapsed", 0)
+        audio = self.microphone.get_audio()
+        if len(audio):
+            self.calibration_samples.append(audio)
+
+        elapsed += 1
+        self.calibration_elapsed = elapsed
+
+        if elapsed < 5:
+            self.calibration_status.config(
+                text=f"Calibrating... {5 - elapsed} seconds",
+                fg=self.ACCENT
+            )
+            self.root.after(1000, self.collect_calibration_audio)
+            return
+
+        try:
+            self.microphone.stop()
+        except Exception:
+            pass
+
+        if not self.calibration_samples:
+            self.calibration_status.config(
+                text="Calibration failed: no microphone audio received.",
+                fg=self.RED
+            )
+            self.calibration_elapsed = 0
+            return
+
+        combined = np.concatenate(self.calibration_samples)
+        success = self.processor.calibrate_noise(combined)
+        self.calibration_samples = []
+        self.calibration_elapsed = 0
+
+        if success:
+            self.calibration_status.config(
+                text="Noise profile: CALIBRATED",
+                fg=self.GREEN
+            )
+        else:
+            self.calibration_status.config(
+                text="Calibration failed: insufficient calibration audio.",
+                fg=self.RED
+            )
+
+    def build_configuration_page(self):
+        panel = tk.Frame(
+            self.section_frame,
+            bg=self.PANEL,
+            highlightthickness=1,
+            highlightbackground=self.GRID
+        )
+        panel.pack(fill="x")
+
+        values = [
+            ("Blade count", str(self.blade_count)),
+            ("Minimum RPM", str(self.processor.min_rpm)),
+            ("Maximum RPM", str(self.processor.max_rpm)),
+            ("Sampling rate", str(self.samplerate)),
+            ("FFT size", str(self.processor.n_fft)),
+        ]
+
+        for label, value in values:
+            row = tk.Frame(panel, bg=self.PANEL)
+            row.pack(fill="x", padx=18, pady=7)
+            tk.Label(
+                row,
+                text=label,
+                width=24,
+                anchor="w",
+                fg=self.TEXT,
+                bg=self.PANEL
+            ).pack(side="left")
+            tk.Label(
+                row,
+                text=value,
+                anchor="w",
+                fg=self.ACCENT,
+                bg=self.PANEL
+            ).pack(side="left")
+
+    def build_diagnostics_page(self):
+        diagnostics = (
+            self.microphone.get_diagnostics()
+            if hasattr(self, "microphone")
+            else {}
+        )
+
+        panel = tk.Frame(
+            self.section_frame,
+            bg=self.PANEL,
+            highlightthickness=1,
+            highlightbackground=self.GRID
+        )
+        panel.pack(fill="x")
+
+        rows = [
+            ("Audio device", diagnostics.get("device") or "Auto-select"),
+            ("Sampling rate", f"{diagnostics.get('samplerate', self.samplerate)} Hz"),
+            ("Input channels", str(diagnostics.get("channels", 1))),
+            ("Audio buffer", str(diagnostics.get("buffer_size", 0))),
+            ("Overflow count", str(diagnostics.get("overflow_count", 0))),
+            ("RMS level", f"{diagnostics.get('rms', 0.0):.4f}"),
+            ("Peak level", f"{diagnostics.get('peak', 0.0):.4f}"),
+            ("Valid detections", str(self.processor.valid_detection_count)),
+            ("Rejected detections", str(self.processor.rejected_detection_count)),
+            ("Noise profile", "CALIBRATED" if self.processor.noise_profile is not None else "NOT CALIBRATED"),
+        ]
+
+        for label, value in rows:
+            row = tk.Frame(panel, bg=self.PANEL)
+            row.pack(fill="x", padx=18, pady=5)
+            tk.Label(
+                row,
+                text=label,
+                width=24,
+                anchor="w",
+                fg=self.MUTED,
+                bg=self.PANEL
+            ).pack(side="left")
+            tk.Label(
+                row,
+                text=value,
+                anchor="w",
+                fg=self.TEXT,
+                bg=self.PANEL
+            ).pack(side="left")
+
+    def build_about_page(self):
+        tk.Label(
+            self.section_frame,
+            text="DRONERPM  |  Acoustic Propulsion Analysis System",
+            font=("Segoe UI", 12, "bold"),
+            fg=self.TEXT,
+            bg=self.BG
+        ).pack(anchor="w")
+
     # =====================================================
     # PROCESSING
     # =====================================================
@@ -1185,7 +1539,7 @@ def run_dashboard():
     app = DroneRPMDashboard(
         root,
         samplerate=44100,
-        device=1,
+        device=None,
         blade_count=2
     )
 
