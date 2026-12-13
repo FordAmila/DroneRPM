@@ -53,6 +53,26 @@ class Microphone:
         print("\nAvailable input devices:")
         print("-" * 70)
 
+    @staticmethod
+    def normalize_device_index(device):
+        """Normalize SoundDevice device values to an integer input index."""
+        if device is None:
+            return None
+
+        if isinstance(device, (int, np.integer)):
+            return int(device)
+
+        if hasattr(device, "__getitem__"):
+            try:
+                return Microphone.normalize_device_index(device[0])
+            except (IndexError, KeyError, TypeError):
+                return None
+
+        try:
+            return int(device)
+        except (TypeError, ValueError):
+            return None
+
         devices = Microphone.list_input_devices()
 
         if not devices:
@@ -116,17 +136,15 @@ class Microphone:
             return
 
         try:
+            self.device = self.normalize_device_index(self.device)
+
             # -------------------------------------------------
             # Automatically select an input device if none
             # was specified.
             # -------------------------------------------------
             if self.device is None:
                 default_device = sd.default.device
-
-                if isinstance(default_device, (list, tuple)):
-                    input_device = default_device[0]
-                else:
-                    input_device = default_device
+                input_device = self.normalize_device_index(default_device)
 
                 # If Windows has no valid default input device,
                 # find the first available microphone.
