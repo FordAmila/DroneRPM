@@ -33,6 +33,77 @@ DroneRPM is a real-time acoustic propeller RPM monitoring application for BLDC m
 
 Tkinter is normally included with the Windows Python installation.
 
+## Tech Stack
+
+| Area | Technology |
+|---|---|
+| Language | Python 3.10+ |
+| Desktop UI | Tkinter and ttk |
+| Scientific Computing | NumPy |
+| Digital Signal Processing | SciPy |
+| FFT and Signal Analysis | NumPy FFT and SciPy signal-processing functions |
+| Audio Acquisition | SoundDevice and PortAudio |
+| Visualization | Matplotlib |
+| Threading and Buffering | Python `queue`, threading-compatible callbacks, and Tkinter `root.after()` |
+| Development Environment | Visual Studio Code |
+| Operating System | Windows |
+| Virtual Environment | Python `venv` |
+
+## Building the Project
+
+There is no separate compiled build step. DroneRPM runs directly as a Python desktop application.
+
+### 1. Get the project
+
+Clone or download the repository, then open the project directory in a terminal:
+
+```powershell
+cd C:\Users\ford\Documents\DroneRPM
+```
+
+### 2. Create a virtual environment
+
+```powershell
+python -m venv .venv
+```
+
+### 3. Activate the virtual environment
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+If PowerShell prevents activation:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\.venv\Scripts\Activate.ps1
+```
+
+### 4. Install dependencies
+
+```powershell
+python -m pip install --upgrade pip
+python -m pip install numpy scipy matplotlib sounddevice
+```
+
+### 5. Verify the environment
+
+```powershell
+python -c "import numpy, scipy, matplotlib, sounddevice, tkinter; print('Dependencies available')"
+```
+
+### 6. Build a standalone executable, optionally
+
+To distribute the application as a Windows executable, install PyInstaller:
+
+```powershell
+python -m pip install pyinstaller
+python -m PyInstaller --noconsole --name DroneRPM main.py
+```
+
+The executable and distribution files are generated in `dist\DroneRPM\`. Packaging has not been validated against every Windows audio-device configuration, so testing on the target microphone and Windows installation is recommended.
+
 ## Installation
 
 Open PowerShell in the project directory:
